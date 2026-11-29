@@ -59,22 +59,59 @@ async function stopWorker() {
 }
 
 try {
-  // Wrangler applies only the seven source-controlled publisher migrations to its
-  // isolated local SQLite state. No remote flag or remote D1 identifier is used.
-  const applied = run(["d1", "migrations", "apply", DATABASE, "--local",
-    "--config", CONFIG, "--persist-to", persist]);
-  assert.match(applied, /success|applied|no migrations/i, "Wrangler must report local migration application");
-
-  const listed = run(["d1", "migrations", "list", DATABASE, "--local",
-    "--config", CONFIG, "--persist-to", persist]);
-  for (const migration of [
+  // Wrangler's migrations list command reports UNAPPLIED files. Inspect it
+  // before applying, then verify the applied ledger from D1 after the apply.
+  // All commands use the same isolated local SQLite persistence directory.
+  const expectedMigrations = [
     "0001_initial_schema.sql", "0002_meta_webhook_events.sql",
     "0003_media_evidence.sql", "0004_review_evidence.sql",
     "0005_exact_caption_publication_binding.sql",
     "0006_provider_audit_and_circuit_breaker.sql",
     "0007_instagram_provider_progress.sql"
-  ]) assert.ok(listed.includes(migration),
-    "local D1 migration ledger missing " + migration + "; Wrangler output: " + listed.slice(-5000));
+  ];
+  const pending = run(["d1", "migrations", "list", DATABASE, "--local",
+    "--config", CONFIG, "--persist-to", persist]);
+  for (const migration of expectedMigrations) {
+    assert.ok(pending.includes(migration),
+      "local D1 pending migration discovery missing " + migration + "; Wrangler output: " + pending.slice(-5000));
+  }
+
+  const applied = run(["d1", "migrations", "apply", DATABASE, "--local",
+    "--config", CONFIG, "--persist-to", persist]);
+  assert.match(applied, /success|applied|no migrations/i, "Wrangler must report local migration application");
+
+  const ledgerResult = spawnSync("npx", [...wrangler, "d1", "execute", DATABASE,
+    "--local", "--config", CONFIG, "--persist-to", persist, "--json",
+    "--command", "SELECT name FROM d1_migrations ORDER BY id"], {
+    encoding: "utf8", timeout: 120000, env: { ...process.env, CI: "1" }
+  });
+  if (ledgerResult.status !== 0) {
+    throw new Error("Wrangler could not read the local D1 migration ledger: " +
+      [ledgerResult.stdout, ledgerResult.stderr].filter(Boolean).join("\n").slice(-5000));
+  }
+  let ledgerPayload;
+  try { ledgerPayload = JSON.parse(ledgerResult.stdout); }
+  catch {
+    throw new Error("Wrangler local D1 migration ledger JSON was invalid: " +
+      [ledgerResult.stdout, ledgerResult.stderr].filter(Boolean).join("\n").slice(-5000));
+  }
+  const ledgerNames = [];
+  function collectMigrationNames(value) {
+    if (Array.isArray(value)) {
+      for (const item of value) collectMigrationNames(item);
+    } else if (value && typeof value === "object") {
+      if (typeof value.name === "string") ledgerNames.push(value.name);
+      for (const item of Object.values(value)) collectMigrationNames(item);
+    }
+  }
+  collectMigrationNames(ledgerPayload);
+  for (const migration of expectedMigrations) {
+    assert.ok(ledgerNames.includes(migration),
+      "local D1 applied migration ledger missing " + migration +
+      "; Wrangler JSON output: " + ledgerResult.stdout.slice(-5000));
+  }
+  assert.equal(new Set(ledgerNames.filter(name => expectedMigrations.includes(name))).size,
+    expectedMigrations.length, "local D1 applied migration ledger must contain each expected migration exactly once");
 
   const health = await startWorker();
   assert.equal(health.service, "nature-frontiers-publisher");
