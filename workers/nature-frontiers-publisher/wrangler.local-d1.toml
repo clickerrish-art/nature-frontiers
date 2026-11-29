@@ -1,0 +1,16 @@
+name = "nf-publisher-api-local-d1"
+main = "worker.js"
+compatibility_date = "2026-11-29"
+workers_dev = false
+
+# Local-only test harness. Synthetic ID; no account_id, R2, routes, or triggers.
+[vars]
+PUBLISH_ENABLED = "false"
+PUBLISH_DRY_RUN = "true"
+PUBLISH_EMERGENCY_STOP = "true"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nf-publisher-api-local-test"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "migrations"
