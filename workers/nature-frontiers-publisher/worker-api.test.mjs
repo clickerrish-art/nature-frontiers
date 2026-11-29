@@ -282,19 +282,22 @@ const [reservation, competingReservation] = await Promise.all([
 ]);
 assert.deepEqual([reservation.status, competingReservation.status].sort(), [201, 409],
   "concurrent requests for the same content/platform must produce exactly one durable reservation");
+const reservationWinnerBody = reservation.status === 201
+  ? reservationBody
+  : { ...reservationBody, idempotency_key: "reservation-crocodile-race-002" };
 const reservationJson = await (reservation.status === 201 ? reservation : competingReservation).json();
 assert.equal(reservationJson.state, "reserved");
 
-const idempotentReplay = await call("/api/publication-reservations", "POST", reservationBody, "publisher");
+const idempotentReplay = await call("/api/publication-reservations", "POST", reservationWinnerBody, "publisher");
 assert.equal(idempotentReplay.status, 200);
 assert.equal((await idempotentReplay.json()).reservation_id, reservationJson.reservation_id);
 const changedIdempotencyPayload = await call("/api/publication-reservations", "POST", {
-  ...reservationBody, caption_sha256: "f".repeat(64)
+  ...reservationWinnerBody, caption_sha256: "f".repeat(64)
 }, "publisher");
 assert.equal(changedIdempotencyPayload.status, 409);
 
 const duplicateAttempt = await call("/api/publication-reservations", "POST", {
-  ...reservationBody, idempotency_key: "reservation-crocodile-002"
+  ...reservationWinnerBody, idempotency_key: "reservation-crocodile-duplicate-002"
 }, "publisher");
 assert.equal(duplicateAttempt.status, 409);
 
