@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomBytes,randomUUID,createHash } from "node:crypto";
 import { spawn,spawnSync } from "node:child_process";
-import { readFile,readdir,writeFile,unlink } from "node:fs/promises";
+import { readFile,readdir,writeFile,unlink,mkdir,rm,copyFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const CONFIG="workers/phase1-media-recovery/wrangler.local-d1.toml";
 const DB="nf-publisher-lifecycle-local-test";
@@ -83,6 +85,36 @@ try{
   const bytes=await readFile(new URL(item.file,fixtureDir));
   assert.equal(createHash("sha256").update(bytes).digest("hex"),item.sha256,"migration SHA-256 mismatch: "+item.file);
  }
+ const migrationScratch=await import("node:fs/promises").then(async fs=>fs.mkdtemp(join(tmpdir(),"nf-publisher-migration-failure-")));
+ try{
+  const isolatedMigrations=join(migrationScratch,"migrations");
+  await mkdir(isolatedMigrations,{recursive:true});
+  for(const item of manifest.migrations)await copyFile(new URL(item.file,fixtureDir),join(isolatedMigrations,item.file));
+  const migrationConfig=join(migrationScratch,"wrangler.toml");
+  const migrationState=join(migrationScratch,"state");
+  const migrationDb="nf-migration-failure-"+randomUUID().slice(0,8);
+  await writeFile(migrationConfig,[
+   'name = "nf-publisher-migration-failure-test"',
+   'compatibility_date = "2026-11-29"',
+   '',
+   '[[d1_databases]]',
+   'binding = "DB"',
+   'database_name = "'+migrationDb+'"',
+   'database_id = "'+randomUUID()+'"',
+   'migrations_dir = "migrations"',
+   ''
+  ].join("\\n"));
+  const migrationArgs=["--config",migrationConfig,"--persist-to",migrationState];
+  const failingMigration="CREATE TABLE migration_failure_atomicity_probe(id INTEGER PRIMARY KEY);\\nINSERT INTO migration_failure_atomicity_probe(id) VALUES(1);\\nTHIS IS DELIBERATELY INVALID SQL;";
+  await writeFile(join(isolatedMigrations,"0020_failure_atomicity_probe.sql"),failingMigration);
+  assert.throws(()=>runWrangler(["d1","migrations","apply",migrationDb,"--local",...migrationArgs]),/Wrangler rehearsal command failed/,"deliberately broken migration must fail");
+  const rollbackProbe=runWrangler(["d1","execute",migrationDb,"--local",...migrationArgs,"--command","SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='migration_failure_atomicity_probe') AND NOT EXISTS(SELECT 1 FROM d1_migrations WHERE name='0020_failure_atomicity_probe.sql') THEN 'MIGRATION_FAILURE_ROLLED_BACK' ELSE 'MIGRATION_FAILURE_LEFT_PARTIAL_STATE' END AS result"]);
+  assert.match(rollbackProbe,/MIGRATION_FAILURE_ROLLED_BACK/,"failed migration must leave neither partial DDL nor a ledger row");
+  await writeFile(join(isolatedMigrations,"0020_failure_atomicity_probe.sql"),"CREATE TABLE migration_failure_atomicity_probe(id INTEGER PRIMARY KEY);\\nINSERT INTO migration_failure_atomicity_probe(id) VALUES(1);");
+  runWrangler(["d1","migrations","apply",migrationDb,"--local",...migrationArgs]);
+  const replayProbe=runWrangler(["d1","execute",migrationDb,"--local",...migrationArgs,"--command","SELECT CASE WHEN (SELECT COUNT(*) FROM migration_failure_atomicity_probe)=1 AND (SELECT COUNT(*) FROM d1_migrations WHERE name='0020_failure_atomicity_probe.sql')=1 THEN 'MIGRATION_REPLAY_OK' ELSE 'MIGRATION_REPLAY_BAD' END AS result"]);
+  assert.match(replayProbe,/MIGRATION_REPLAY_OK/,"corrected migration must replay once and persist its ledger row");
+ }finally{await rm(migrationScratch,{recursive:true,force:true});}
  const localConfig=await readFile(new URL("./wrangler.local-d1.toml",import.meta.url),"utf8");
  assert.match(localConfig,/database_id = "00000000-0000-0000-0000-000000000001"/);
  assert.doesNotMatch(localConfig,/account_id|r2_buckets|\[triggers\]/i,"local config must have no account, R2 or cron binding");
