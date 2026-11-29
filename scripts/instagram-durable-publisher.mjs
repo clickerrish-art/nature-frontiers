@@ -26,7 +26,7 @@ export async function executeInstagramDurablePublication({
       typeof runCampaign !== "function") {
     throw new Error("Complete durable Instagram publisher lifecycle is required.");
   }
-  if (!contentId || !/^\\d+$/.test(String(accountId ?? "")) ||
+  if (!contentId || !/^\d+$/.test(String(accountId ?? "")) ||
       !campaign || !gate?.ok || !/^[a-f0-9]{64}$/i.test(gate.caption_sha256 ?? "") ||
       !Array.isArray(gate.media_sha256) || gate.media_sha256.length !== 1 ||
       !/^[a-f0-9]{64}$/i.test(gate.media_sha256[0] ?? "")) {
