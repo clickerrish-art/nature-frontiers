@@ -1,118 +1,130 @@
-# Durable publisher lifecycle — schema reconciliation and D1 test gate
+# Durable publisher schema reconciliation and local D1 test gate
 
-**Status: BLOCKED — authoritative lifecycle DDL is not present in the reviewed PR source.**  
-**Scope:** offline source reconciliation and a proposed disposable-local-D1 test design only. This document supplies no executable migration SQL and authorizes no Cloudflare account, staging, production, D1, R2, Worker, or Meta operation.
+**Updated:** 2026-11-29  
+**Status:** <strong>Migration source recovered; local D1 harness implemented; execution pending CI.</strong>  
+**Safety:** source recovery and code-only changes. No staging/production D1, R2, Worker deployment, Meta API, or provider mutation was performed.
 
-## 1. Immutable source reviewed
+## 1. Active implementation branch
 
-Repository: `clickerrish-art/nature-frontiers`  
-Branch: `codex/nf-durable-publisher-api`  
-PR: [#30](https://github.com/clickerrish-art/nature-frontiers/pull/30) — keep open, draft, and unmerged.  
-Reviewed head: `8d1af19ae4e5b6aafa100894833e0621c00c2128`.
+- Repository: `clickerrish-art/nature-frontiers`
+- Branch: `codex/nf-durable-publisher-api`
+- PR: [#30](https://github.com/clickerrish-art/nature-frontiers/pull/30), keep OPEN / DRAFT / UNMERGED.
+- No change to `main`.
 
-Primary lifecycle implementation:
-- `workers/phase1-media-recovery/durable-publisher-lifecycle.js`
-- Git blob: `a6b9461a5a551aed3fa8dc756b131a50c9d9b632`
+## 2. Authoritative clean-bootstrap migration source recovered
 
-Lifecycle route tests:
-- `workers/phase1-media-recovery/durable-publisher-lifecycle.test.mjs`
-- Git blob: `5bb81ca344208394c74256fba52f294e59e39319`
+Recovered the complete 19-file clean-bootstrap migration set from:
 
-Rehearsal Worker entrypoint:
-- `workers/phase1-media-recovery/publisher-lifecycle-rehearsal-entry.js`
-- Its health route additionally expects 19 migration-ledger rows and zero foreign-key violations.
+- Source repository: `clickerrish-art/nature-frontiers-private`
+- Source branch: `codex/nf-licensed-stock-media-pipeline`
+- Source PR: [#15](https://github.com/clickerrish-art/nature-frontiers-private/pull/15), OPEN / DRAFT / UNMERGED.
+- Reviewed source branch head: `50518c6dd7b6c7db8024463a4a488a0b6e28b3bf`.
+- Source PR base: `codex/job-4c-plan-only-reconstruction` at `a36f32e86c1868f79dd57547d4619cc6e82a6d00`.
+- Source manifest path: `migrations/manifest.json`, Git blob `6643026dde9168cefca2e289099f1a94b13506d6`.
 
-The current PR's publisher migration directory contains:
-- `0001_initial_schema.sql` (blob `04ce4ae1e906dca50d797f5802b7917218a39d51`)
-- `0003_media_evidence.sql` (blob `3b80b233eab16311933fa773c2cbc6170f654b57`)
-- `0004_review_evidence.sql` (blob `5393b44273a582d2f670d64e142e7b937a419c0d`)
+All 19 SQL files have been copied byte-for-byte into:
 
-Those files do **not** define the durable lifecycle schema. In particular, 0001 creates only the original, short-form `publication_attempts` table; 0003/0004 belong to the media/review-evidence schema generation. They are not evidence for the lifecycle's newer approval-receipt, rights-evidence, job, event, lease, and worker-run model.
+`workers/phase1-media-recovery/test-fixtures/durable-publisher-migrations/`
 
-## 2. Required objects inferred from actual SQL call sites
+The folder contains:
+- `0001_initial.sql` through `0019_publisher_system_actor_audit.sql`;
+- `source-manifest.json`, preserved byte-for-byte from the source branch;
+- `fixture-manifest.json`, pinning all 19 source SHA-256 values and the final source branch head;
+- `PROVENANCE.md`, recording the source branch, blob SHAs, migration introduction commits, and historical-ledger limitations.
 
-The following is a **source-derived dependency inventory**, not a proposed DDL. Every name below is used by the lifecycle implementation or its rehearsal health check. Exact types, defaults, checks, foreign keys, indexes, uniqueness, triggers, and migration ownership remain UNKNOWN until the authoritative migration sources are recovered.
+This is a test fixture directory, not the active production migration directory. The recovered files have not been applied to any remote database.
 
-| Object | Source-required fields / use |
-|---|---|
-| `d1_migrations` | `name`; lifecycle safety gate requires all four exact names `0016_durable_publisher_lifecycle.sql`, `0017_publisher_event_sequence_fix.sql`, `0018_publisher_worker_run_integrity.sql`, `0019_publisher_system_actor_audit.sql`. Rehearsal health separately requires 19 total ledger rows. |
-| `system_controls` | `key`, `enabled`; keys `publishing_enabled`, `dry_run`, `emergency_stop`; required values 0, 1, 1 respectively. |
-| `schedule_slots` | `id`, `content_id`, `platform`, `scheduled_at`, `timezone`, `idempotency_key`, `max_attempts`, `state`, `next_attempt_at`. |
-| `content_items` | `id`, `caption`, `content_type`, `media_url`, `media_sha256`. |
-| `content_revisions` | `content_id`, `revision`, `payload_sha256`; latest revision is selected. |
-| `approval_receipts` | `id`, `content_id`, `platform`, `decision`, `payload_sha256`, `reviewer_id`, `rights_evidence_sha256`, `revoked_at`, `expires_at`. |
-| `media_assets` | `media_sha256`, `validation_status`. |
-| `media_rights_evidence` | `media_sha256`, `evidence_sha256`, `rights_status`, `revoked_at`, `expires_at`, `permitted_platforms_json`, `permitted_uses_json`. |
-| `content_targets` | `content_id`, `platform`, `status`. |
-| `publisher_jobs` | `id`, `schedule_slot_id`, `content_id`, `platform`, `owner_id`, `idempotency_key`, `payload_json`, `payload_sha256`, `source_payload_sha256`, `approval_receipt_id`, `rights_evidence_sha256`, `plan_only`, `status`, `approved_by`, `approved_at`, `lease_owner`, `lease_worker_id`, `lease_token_sha256`, `lease_generation`, `lease_expires_at`, `active_attempt_id`, `attempt_count`, `max_attempts`, `recovery_count`, `next_attempt_at`, `transition_seq`, `transition_type`, `transition_actor`, `transition_actor_role`, `transition_details_json`, `created_at`, `updated_at`. |
-| `publisher_job_events` | `job_id`, `sequence_no`, `event_type`, `from_state`, `to_state`, `actor`, `actor_role`, `payload_sha256`, `lease_generation`, `details_json`, `created_at`; read ordered by `job_id, sequence_no`. The lifecycle comments and README rely on a database-side event-generation mechanism for job transitions; its actual trigger definition is not checked in. |
-| `worker_runs` | Existing fields used by the source: `id`, `schedule_slot_id`, `worker_id`, `state`, `started_at`, `heartbeat_at`, `finished_at`, `error_code`; lifecycle extensions used in predicates/inserts: `publisher_job_id`, `lease_owner`, `lease_generation`. |
-| `publication_attempts` | Existing fields: `id`, `content_id`, `platform`, `idempotency_key`, `state`, `started_at`, `finished_at`, `error_code`; lifecycle extensions: `publisher_job_id`, `attempt_number`, `payload_sha256`, `lease_generation`, `worker_run_id`, `request_fingerprint`, `provider_mutation_started`, `retry_allowed`, `reconciled_at`, `reconciled_by`, `transition_actor`, `transition_actor_role`. |
+### Ordered clean-bootstrap lineage
 
-The source also assumes conditional updates return rows, multi-statement `D1Database.batch()` behavior, and that the job transition/event mechanism preserves a contiguous sequence with actor and hash evidence. Those are behavioral/schema requirements to test, not proof that the current database schema provides them.
+1. `0001_initial.sql`
+2. `0002_application_hardening.sql`
+3. `0003_worker_auth_content.sql`
+4. `0004_content_audit_uniqueness.sql`
+5. `0005_immutable_content_history.sql`
+6. `0006_media_rights_approval_immutability.sql`
+7. `0007_campaign_workspace.sql`
+8. `0008_system_safety_controls.sql`
+9. `0009_meta_token_encryption.sql`
+10. `0010_job4c_plan_lifecycle.sql`
+11. `0011_meta_instagram_unified_login.sql`
+12. `0012_licensed_stock_media.sql`
+13. `0013_temporary_media_publication_receipts.sql`
+14. `0014_private_media_stream_approval.sql`
+15. `0015_private_media_approval_immutability.sql`
+16. `0016_durable_publisher_lifecycle.sql`
+17. `0017_publisher_event_sequence_fix.sql`
+18. `0018_publisher_worker_run_integrity.sql`
+19. `0019_publisher_system_actor_audit.sql`
 
-## 3. Migration-lineage reconciliation result
+### Lifecycle migration provenance
 
-**NOT RECOVERED / BLOCKED.**
+| Migration | Original Git blob SHA | Source history |
+|---|---|---|
+| 0016 durable publisher lifecycle | `0839c9752d3c52ec41fe961c518ce852353219cb` | Schema implementation `4275d7fe3e34daa4d76739958bf7232401a46cb9`; registration `8100cad90fea5b8ed220cddf5d8299c3e9e1c840`. |
+| 0017 publisher event sequence fix | `3f0b2b73b3801214ac0abbc9a73f12a53eee6557` | Forward-only fix after a disposable-D1 attempt-reservation test exposed job/attempt event-sequence collision. |
+| 0018 worker-run integrity | `5e113b368c55e623c82dee8ec95aa33a3972588d` | Added in `44c3dbfed2d21a17b13db9943686fe7bc2ee5f77`; manifest registration `1a736a6f3ebb2034310493c281687ac0e6998566`. |
+| 0019 system actor audit | `82f8177e4f84399247a90fefb76f293155becc41` | Actor implementation `de5e867689975835acf02343ee39cea844c0b248`; registration `15856fe965db78e1891917073b088dc0c20c756f`; final checksum repair `0141050dea90274431921bfe8b543f6f6c9d6e56`. |
 
-1. The source explicitly gates on four migration names 0016–0019. Their SQL files are absent from the PR #30 tree.
-2. The PR's three checked-in publisher migrations (0001, 0003, 0004) do not define `publisher_jobs`, `publisher_job_events`, the lifecycle extensions to `worker_runs` and `publication_attempts`, or the required event-generation mechanism.
-3. The rehearsal health route expects 19 total `d1_migrations` rows, while the lifecycle safety helper checks for four named rows. The complete 19-migration sequence and exact ledger contract have not been supplied by this PR.
-4. The staging snapshot is a different schema generation and is expressly not a migration source. It must not be copied, relabelled, or treated as the missing lifecycle DDL.
-5. The 0001–0004 publisher migration files are not to be concatenated with staging snapshot DDL to fabricate a rehearsal schema.
+### Source manifest caveat
 
-No table definition, index, trigger, constraint, foreign key, migration body, checksum, or applied timestamp has been invented in this reconciliation.
+The original manifest's `sourceHeadAtReview` points to `c776713b61ffbce729cb27f658cbccd7344ecb49`. Inspecting that exact Git tree shows only migrations 0001–0017. Migrations 0018 and 0019 were added later on the same source branch. The source manifest field was not advanced when its list was extended.
 
-## 4. Disposable D1-backed test design — ready only after source recovery
+The fixture manifest therefore records the final source branch head `50518c6dd7b6c7db8024463a4a488a0b6e28b3bf` and preserves the original declared head separately. The local integration script recomputes SHA-256 from the exact copied file bytes and fails before migration apply if any file differs from the source manifest.
 
-Use a **local, disposable Cloudflare D1 database emulator** in CI (Wrangler's local D1/SQLite-backed runtime, pinned to a reviewed version). Do not bind any remote database, account ID, API token, R2 bucket, Meta credential, or deployed Worker. Do not use `--remote`. The test fixture must be created solely from the recovered, authoritative migration chain and its exact checksums.
+### 0010 numbering caveat
 
-### Setup preconditions
+The PR #15 clean-bootstrap sequence uses:
+- `0010_job4c_plan_lifecycle.sql`, inherited from PR #15's base;
+- `0011_meta_instagram_unified_login.sql`, copied byte-for-byte from PR #14's original 0010 source;
+- licensed-media migrations 0012–0015;
+- durable publisher migrations 0016–0019.
 
-1. Recover and pin the full migration sources needed by the lifecycle, including all dependencies before 0016 and the exact 0016–0019 files. Record immutable Git blob/commit SHAs and provenance for each.
-2. Verify the migration runner's ordering, ledger table, checksum behavior, idempotency, transaction boundaries, lock behavior, and retry semantics from its implementation.
-3. Create a new local D1 database for each test run; assert it is empty before migration.
-4. Apply the exact migration files using the same migration mechanism intended for the isolated rehearsal. Assert the ledger contains the exact expected names and count (including the health route's expected total of 19) and run `PRAGMA foreign_key_check`.
-5. Seed synthetic-only fixtures: one owner, content item/revision, held schedule slot, approved exact-hash receipt, validated media row, rights evidence, approved target, and fail-closed system controls. Do not copy staging or production rows.
-6. Invoke the actual lifecycle Worker handler with a real D1 binding from the local emulator. Replace only non-D1 external dependencies with explicit fail-closed test doubles; no provider adapter may dispatch.
+Other refs contain distinct files also numbered 0010. This is a reviewed clean-bootstrap order for the PR #15 branch only. It is not authorization to retarget/merge PR #14 or #15, rewrite existing migration ledgers, or apply this sequence to an existing database.
 
-### Required integration cases
+## 3. Historical staging/production migration provenance remains unresolved
 
-- **Schema contract:** execute every planner, list/history, create, approve, claim, release, reserve, interrupt, recover, cancel, and maintenance SQL path against the local D1 schema. Fail on any missing column, trigger, constraint, or index.
-- **Exact-hash and eligibility:** reject mismatched payload/rights hashes, revoked/expired approvals, invalid media, missing rights, wrong target, and non-held slots without writes.
-- **Atomic claim:** run two concurrent owner claims for one job. Exactly one may own the lease; exactly one matching worker-run must exist; the job generation and lease token hash must agree.
-- **Batch rollback:** construct a controlled test where a later statement in a multi-statement batch violates a real constraint. Verify earlier statements in that same batch are rolled back and no partial job/attempt/worker-run state remains.
-- **Attempt reservation:** verify job, attempt, and worker-run linkage, immutable payload hash, generation, and no-provider-mutation flags; test each conditional-update conflict independently.
-- **Release and interruption:** reject wrong owner/token/expired lease; verify valid release and interruption update the job, attempt, worker-run, and event history consistently.
-- **Recovery:** require explicit owner no-dispatch confirmation; test stale/missing worker-run, wrong generation, mismatched hash, ambiguous provider state, maximum attempts, and concurrent recovery.
-- **Event integrity:** assert every transition produces exactly one correctly sequenced event with expected actor/role, from/to state, payload hash and lease generation; reject duplicate or missing sequence numbers.
-- **Persistence:** close/recreate the Worker runtime against the same local D1 and verify job, attempt, worker-run and event history survive.
-- **Integrity:** run foreign-key checks and targeted uniqueness/consistency queries after each scenario.
-- **Negative boundary:** assert no `scheduled()` handler, no outbound provider calls, no R2 calls, no live bindings, and no mutation of any remote resource.
+The source branch's read-only migration-history report records:
+- Staging custom `nf_schema_migrations`: exactly one row, `0009_meta_token_encryption.sql`; the observed schema had additional objects with no corresponding ledger rows.
+- Production: neither `nf_schema_migrations` nor `d1_migrations` exists.
 
-### CI output contract
+Therefore the recovered 19-file set is authoritative as a **source-controlled clean-bootstrap manifest**, not as proof of what was historically applied to staging or production. Do not backfill, relabel, or infer historical applied migrations from it.
 
-Report separate results for:
-- migration replay and ledger verification;
-- actual D1 schema/constraint compatibility;
-- transactional batch rollback;
-- concurrent compare-and-swap;
-- lifecycle state-machine cases;
-- persistence/restart;
-- foreign-key and integrity checks.
+## 4. Local D1 harness implemented in PR #30
 
-A passing local D1 test is evidence for the tested local D1 emulator and exact migration set only. It does not prove parity with any deployed D1 database. Real isolated remote-D1 verification, if ever justified, is a separate cost/authorization gate and is not part of this task.
+Added:
+- `wrangler.local-d1.toml`: synthetic D1 UUID `00000000-0000-0000-0000-000000000001`; only one D1 binding; no account ID, R2 binding, cron trigger, or staging/production database ID.
+- `publisher-lifecycle-local-d1-test-entry.js`: a separate local-only Worker entrypoint with a guarded batch-rollback probe; it delegates normal publisher API routes to the existing rehearsal entrypoint.
+- `publisher-lifecycle-local-d1.integration.mjs`: verifies the exact 19-file SHA-256 manifest, applies migrations with Wrangler `--local`, seeds synthetic fixtures, starts Wrangler local Worker, and exercises the real D1 binding.
 
-## 5. Current gate decision
+The local test sequence covers:
+1. Exact 19-file fixture inventory and SHA-256 validation.
+2. Fresh local migration apply and 19-row migration health gate.
+3. Fail-closed safety controls and rehearsal Worker readiness.
+4. Owner authentication, exact-hash job creation, idempotency and history.
+5. Real D1 `batch()` rollback: first event insert followed by a duplicate-sequence constraint failure; assert no partial event remains.
+6. Concurrent claims: one winner and one conflict for the same job.
+7. Worker-run creation, attempt reservation, interruption and explicit owner no-dispatch recovery.
+8. Scheduled lease expiry handling for both no-attempt and reserved-attempt cases.
+9. Worker restart against the same local D1 and persisted event-history read-back.
+10. No provider dispatch route; no R2 binding or Meta credentials in the local Worker config.
+
+The CI workflow now invokes this script on PR #30 changes. It pins Wrangler `4.169.0` and uses `--local` for D1 migration apply, D1 execute and Worker dev. The test harness does not use the private source branch's `wrangler.toml` (which binds staging) or its remote phase-2 smoke config.
+
+**Execution status:** NOT_TESTED until the new GitHub Actions run for the harness reports its result. Do not infer success from the source PR's historical disposable-D1 acceptance record.
+
+## 5. Current gate
 
 | Gate | Status |
 |---|---|
-| Lifecycle SQL call-site inventory | PARTIAL — source-derived above |
-| Authoritative 0016–0019 DDL and checksums | **BLOCKED / NOT RECOVERED** |
-| Complete 19-migration dependency chain | **BLOCKED / NOT RECOVERED** |
-| Verified migration-runner contract for this lifecycle schema | NOT ESTABLISHED |
-| Local disposable D1 test harness | DESIGN SPECIFIED; NOT IMPLEMENTED |
-| Actual D1-backed lifecycle execution | NOT TESTED |
-| Staging/production changes | NOT AUTHORIZED; NONE PERFORMED |
+| Exact 0016–0019 source files and Git provenance | <strong>RECOVERED</strong> |
+| Full 0001–0019 clean-bootstrap source chain | <strong>RECOVERED</strong> |
+| Source manifest SHA-256 values copied | RECORDED; CI verification pending |
+| Source-head pointer discrepancy | IDENTIFIED and documented |
+| Historical staging/production applied migration history | BLOCKED / NOT RECOVERABLE from available ledgers |
+| Local-only D1 config and Worker test entrypoint | IMPLEMENTED |
+| Local D1 integration script | IMPLEMENTED |
+| Actual local D1 migration apply and lifecycle execution | NOT_TESTED pending CI |
+| Real remote D1 parity | NOT_TESTED; not part of this gate |
+| Staging/production changes | NONE; NOT AUTHORIZED |
 
-**Next action:** recover the exact migration sources and their provenance from an authoritative repository ref, deployment artifact, or operator-held source archive. Until then, do not write speculative migrations or claim D1 compatibility. The D1 harness can be implemented against the recovered schema without involving the user's Windows PC or touching staging/production.
+**Next gate:** inspect the new exact-head GitHub Actions result. If migration hash verification or local D1 execution fails, fix that failure against the recovered source files. Do not expand the harness or touch remote resources until this gate passes.
