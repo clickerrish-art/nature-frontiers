@@ -16,6 +16,7 @@ on:
       - codex/instagram-unified-login-setup
     paths:
       - "workers/nature-frontiers-publisher/**"
+      - "workers/phase1-media-recovery/**"
       - "workers/nf-adapter-worker-rehearsal/**"
       - "scripts/**"
       - "package.json"
