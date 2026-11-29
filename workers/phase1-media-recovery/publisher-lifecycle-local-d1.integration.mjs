@@ -123,6 +123,8 @@ try{
  const duplicate=await call("/api/publisher/jobs",{scheduleSlotId:slot});
  assert.equal(duplicate.status,200);assert.equal(duplicate.data.jobId,jobId);assert.equal(duplicate.data.idempotent,true);
  const approved=await call("/api/publisher/jobs/"+jobId+"/approve",{expectedHash:payloadSha256});assert.equal(approved.status,200,JSON.stringify(approved.data));
+ const prepareWithoutR2=await call("/api/publisher/jobs/"+jobId+"/prepare",{expectedHash:payloadSha256});assert.equal(prepareWithoutR2.status,503,JSON.stringify(prepareWithoutR2.data));
+ const dispatchRoute=await call("/api/publisher/jobs/"+jobId+"/dispatch",{expectedHash:payloadSha256});assert.equal(dispatchRoute.status,404);
  const invalidWorker=await call("/api/publisher/jobs/"+jobId+"/claim",{expectedHash:payloadSha256,workerId:"x"});assert.equal(invalidWorker.status,400);
  const claimed=await call("/api/publisher/jobs/"+jobId+"/claim",{expectedHash:payloadSha256,workerId:"cloudflare-build-rehearsal",leaseSeconds:120});assert.equal(claimed.status,200,JSON.stringify(claimed.data));
  const leaseToken=claimed.data.leaseToken,workerRunId=claimed.data.workerRunId;
