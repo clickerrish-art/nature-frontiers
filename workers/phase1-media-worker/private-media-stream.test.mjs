@@ -108,7 +108,7 @@ test("actual media Worker validates signature, rights, exact R2 bytes and one-sh
   const response = await handlePrivateMediaStream(request, state.env);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("content-type"), "video/mp4");
-  assert.equal(response.headers.get("x-content-sha256"), mediaSha256);
+  assert.equal(response.headers.get("x-nf-media-sha256"), mediaSha256);
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), MEDIA);
 
   const replay = await handlePrivateMediaStream(request, state.env);
