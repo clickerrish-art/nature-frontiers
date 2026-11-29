@@ -55,7 +55,7 @@ const reconciled = await api.reconcilePublication({
 assert.equal(reconciled.state, "confirmed");
 
 assert.deepEqual(calls.map((call) => [call.method, call.role]), [
-  ["GET", "publisher"], ["POST", "publisher"], ["POST", "owner"]
+  ["GET", "publisher"], ["POST", "publisher"], ["POST", "publisher"]
 ]);
 assert.deepEqual(calls[1].body, {
   content_id: "nf-test-001",
@@ -104,6 +104,22 @@ await assert.rejects(() => longLifetimeApi.getContent("nf-test-001"), /between 1
 assert.throws(() => createDurablePublisherApi({
   baseUrl: "https://publisher.example", publisherSecret, publisherId, ownerSecret: publisherSecret, ownerId
 }), /must be distinct/);
+
+
+let publisherOnlyRole;
+const publisherOnlyApi = createDurablePublisherApi({
+  baseUrl: "https://publisher.example", publisherSecret, publisherId,
+  fetchImpl: async (_url, init) => {
+    publisherOnlyRole = JSON.parse(Buffer.from(init.headers.authorization.split(".")[1], "base64url").toString("utf8")).role;
+    return new Response(JSON.stringify({ ok: true, state: "ambiguous" }), { status: 200 });
+  }
+});
+await publisherOnlyApi.reconcilePublication({ attemptId: "attempt-123", outcome: "ambiguous", errorCode: "REMOTE_TIMEOUT" });
+assert.equal(publisherOnlyRole, "publisher");
+await assert.rejects(
+  () => publisherOnlyApi.resetCircuitBreaker({ reason: "reviewed", manualReviewConfirmed: true }),
+  /Unsupported durable publisher API role/
+);
 
 const failedApi = createDurablePublisherApi({
   baseUrl: "https://publisher.example", publisherSecret, publisherId, ownerSecret, ownerId,
