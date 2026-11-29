@@ -56,7 +56,7 @@ export async function handleMetaOAuth(request,env,session){
   if(String(page.id)!==String(row.page_id))throw fail("Meta Page identity did not match the stored Page ID",409);
   const tasks=JSON.parse(row.page_tasks_json||"[]");
   if(!tasks.includes("ANALYZE"))throw fail("The selected Page token lacks read-only ANALYZE task access",403);
-  const permissions=JSON.parse(row.granted_permissions_json||"[]"),missing=FACEBOOK_REQUIRED.filter(x=>!permissions.includes(x));
+  const permissions=JSON.parse(row.granted_permissions_json||"[]"),missing=FACEBOOK_READ_ONLY_REQUIRED.filter(x=>!permissions.includes(x));
   if(missing.length)throw fail("Required Meta permissions are not granted: "+missing.join(", "),409);
   const verifiedAt=new Date().toISOString();
   await env.DB.prepare("UPDATE meta_connections SET page_name=?,instagram_business_account_id=NULL,status='verified',identity_verified_at=?,permissions_verified_at=?,instagram_identity_verified_at=NULL,updated_at=? WHERE id=? AND page_id=?").bind(String(page.name||row.page_name||""),verifiedAt,verifiedAt,verifiedAt,row.id,row.page_id).run();
