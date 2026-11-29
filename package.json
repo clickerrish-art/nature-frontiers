@@ -26,6 +26,7 @@
     "test:durable-publisher-api": "node scripts/test-durable-publisher-api.mjs",
     "test:publisher-schema": "node workers/nature-frontiers-publisher/migration-schema.test.mjs",
     "test:facebook-durable-publisher": "node scripts/test-facebook-durable-publisher.mjs",
-    "test:instagram-durable-publisher": "node scripts/test-instagram-durable-publisher.mjs"
+    "test:instagram-durable-publisher": "node scripts/test-instagram-durable-publisher.mjs",
+    "test:publisher-local-d1": "node workers/nature-frontiers-publisher/local-d1.integration.mjs"
   }
 }
