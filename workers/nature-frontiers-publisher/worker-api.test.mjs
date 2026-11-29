@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { webcrypto, randomUUID } from "node:crypto";
 import worker from "./worker.js";
 
 const database = new DatabaseSync(":memory:");
@@ -44,13 +45,13 @@ function d1Adapter(db) {
 
 const env = {
   DB: d1Adapter(database),
-  PUBLISHER_CREATOR_TOKEN: "creator-test-token-0123456789abcdef",
+  PUBLISHER_CREATOR_SECRET: "creator-test-secret-0123456789abcdef",
   PUBLISHER_CREATOR_ID: "nf-content-creator",
-  PUBLISHER_REVIEWER_TOKEN: "reviewer-test-token-0123456789abcdef",
+  PUBLISHER_REVIEWER_SECRET: "reviewer-test-secret-0123456789abcdef",
   PUBLISHER_REVIEWER_ID: "nf-independent-reviewer",
-  PUBLISHER_DISPATCH_TOKEN: "publisher-test-token-0123456789abcdef",
+  PUBLISHER_DISPATCH_SECRET: "publisher-test-secret-0123456789abcdef",
   PUBLISHER_DISPATCH_ID: "nf-publisher-service",
-  PUBLISHER_OWNER_TOKEN: "owner-test-token-0123456789abcdef",
+  PUBLISHER_OWNER_SECRET: "owner-test-secret-0123456789abcdef",
   PUBLISHER_OWNER_ID: "nf-owner-recovery",
   PUBLISH_ENABLED: "false",
   PUBLISH_DRY_RUN: "true",
@@ -61,11 +62,26 @@ const env = {
   META_EXPECTED_INSTAGRAM_USER_ID: "17841413164146618"
 };
 
+async function createToken(role, secret, actor, overrides = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const claims = {
+    role, sub: actor, aud: "nature-frontiers-publisher-api",
+    iat: now, exp: now + 300, jti: randomUUID(), ...overrides
+  };
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const signingInput = header + "." + payload;
+  const key = await webcrypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await webcrypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput));
+  return signingInput + "." + Buffer.from(signature).toString("base64url");
+}
+
 const roleTokens = {
-  creator: env.PUBLISHER_CREATOR_TOKEN,
-  reviewer: env.PUBLISHER_REVIEWER_TOKEN,
-  publisher: env.PUBLISHER_DISPATCH_TOKEN,
-  owner: env.PUBLISHER_OWNER_TOKEN
+  creator: await createToken("creator", env.PUBLISHER_CREATOR_SECRET, env.PUBLISHER_CREATOR_ID),
+  reviewer: await createToken("reviewer", env.PUBLISHER_REVIEWER_SECRET, env.PUBLISHER_REVIEWER_ID),
+  publisher: await createToken("publisher", env.PUBLISHER_DISPATCH_SECRET, env.PUBLISHER_DISPATCH_ID),
+  owner: await createToken("owner", env.PUBLISHER_OWNER_SECRET, env.PUBLISHER_OWNER_ID)
 };
 
 function request(path, method = "GET", body, token = "creator") {
@@ -81,9 +97,16 @@ async function call(path, method, body, token) {
   return worker.fetch(request(path, method, body, token), env);
 }
 
-const missingToken = await worker.fetch(request("/api/content", "GET", undefined, null), { ...env, PUBLISHER_CREATOR_TOKEN: undefined });
+const missingToken = await worker.fetch(request("/api/content", "GET", undefined, null), { ...env, PUBLISHER_CREATOR_SECRET: undefined });
 assert.equal(missingToken.status, 503);
 assert.equal((await call("/api/content", "GET", undefined, "wrong-token")).status, 401);
+const nowSeconds = Math.floor(Date.now() / 1000);
+const expiredCreatorToken = await createToken("creator", env.PUBLISHER_CREATOR_SECRET, env.PUBLISHER_CREATOR_ID,
+  { iat: nowSeconds - 1200, exp: nowSeconds - 600 });
+assert.equal((await call("/api/content", "GET", undefined, expiredCreatorToken)).status, 401);
+const tamperedTokenParts = roleTokens.creator.split(".");
+tamperedTokenParts[2] = (tamperedTokenParts[2][0] === "A" ? "B" : "A") + tamperedTokenParts[2].slice(1);
+assert.equal((await call("/api/content", "GET", undefined, tamperedTokenParts.join("."))).status, 401);
 assert.equal((await call("/api/content", "POST", { content_type: "feed_post", caption: "x", media_url: "https://cdn.example.org/x.jpg", media_sha256: "a".repeat(64) }, "reviewer")).status, 403);
 assert.equal((await call("/api/content/crocodile-reel-001/approval", "POST", { decision: "approved", content_sha256: "a".repeat(64) }, "creator")).status, 403);
 assert.equal((await call("/api/publication-attempts/not-an-id/reconcile", "POST", { outcome: "ambiguous" }, "publisher")).status, 403);
