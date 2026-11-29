@@ -120,6 +120,24 @@ export function createDurablePublisherApi({
         }
       });
     },
+    getCircuitBreaker() {
+      return request("publisher", "/api/meta/circuit-breaker");
+    },
+    openCircuitBreaker({ reason }) {
+      return request("publisher", "/api/meta/circuit-breaker/open", { method: "POST", body: { reason } });
+    },
+    resetCircuitBreaker({ reason, manualReviewConfirmed }) {
+      return request("owner", "/api/meta/circuit-breaker/reset", { method: "POST", body: { reason, manual_review_confirmed: manualReviewConfirmed === true } });
+    },
+    recordPublicationAudit({ eventType, reservationId, correlationId, requestSha256, httpStatus, providerObjectId, errorCode }) {
+      return request("publisher", "/api/publication-audit-events", { method: "POST", body: {
+        event_type: eventType, reservation_id: reservationId, correlation_id: correlationId,
+        ...(requestSha256 === undefined ? {} : { request_sha256: requestSha256 }),
+        ...(httpStatus === undefined ? {} : { http_status: httpStatus }),
+        ...(providerObjectId === undefined ? {} : { provider_object_id: providerObjectId }),
+        ...(errorCode === undefined ? {} : { error_code: errorCode })
+      } });
+    },
     reconcilePublication({ attemptId, outcome, platformPostId, errorCode }) {
       if (typeof attemptId !== "string" || !attemptId.trim()) throw new Error("A publication attempt ID is required.");
       return request("owner", "/api/publication-attempts/" + encodeURIComponent(attemptId) + "/reconcile", {

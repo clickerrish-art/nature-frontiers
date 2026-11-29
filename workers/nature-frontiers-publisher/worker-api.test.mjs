@@ -11,6 +11,7 @@ database.exec(readFileSync(new URL("./migrations/0002_meta_webhook_events.sql", 
 database.exec(readFileSync(new URL("./migrations/0003_media_evidence.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0004_review_evidence.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0005_exact_caption_publication_binding.sql", import.meta.url), "utf8"));
+database.exec(readFileSync(new URL("./migrations/0006_provider_audit_and_circuit_breaker.sql", import.meta.url), "utf8"));
 
 function d1Adapter(db) {
   function statement(sql, params = []) {
@@ -262,9 +263,13 @@ const reservationBody = {
   content_id: "crocodile-reel-001", platform: "facebook", account_id: "1431329126735709",
   idempotency_key: "reservation-crocodile-001", media_sha256: mediaHash, caption_sha256: captionHash
 };
-const reservation = await call("/api/publication-reservations", "POST", reservationBody, "publisher");
-assert.equal(reservation.status, 201);
-const reservationJson = await reservation.json();
+const [reservation, competingReservation] = await Promise.all([
+  call("/api/publication-reservations", "POST", reservationBody, "publisher"),
+  call("/api/publication-reservations", "POST", { ...reservationBody, idempotency_key: "reservation-crocodile-race-002" }, "publisher")
+]);
+assert.deepEqual([reservation.status, competingReservation.status].sort(), [201, 409],
+  "concurrent requests for the same content/platform must produce exactly one durable reservation");
+const reservationJson = await (reservation.status === 201 ? reservation : competingReservation).json();
 assert.equal(reservationJson.state, "reserved");
 
 const idempotentReplay = await call("/api/publication-reservations", "POST", reservationBody, "publisher");

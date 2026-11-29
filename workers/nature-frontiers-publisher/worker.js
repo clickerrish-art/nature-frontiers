@@ -218,6 +218,10 @@ function requiredApiRoles(parts, method) {
   if (parts.length === 4 && parts[1] === "content" && parts[3] === "submit-review" && method === "POST") return ["creator"];
   if (parts.length === 4 && parts[1] === "content" && parts[3] === "approval" && method === "POST") return ["reviewer"];
   if (parts.length === 2 && parts[1] === "publication-reservations" && method === "POST") return ["publisher"];
+  if (parts.length === 2 && parts[1] === "publication-audit-events" && method === "POST") return ["publisher"];
+  if (parts.length === 3 && parts[1] === "meta" && parts[2] === "circuit-breaker" && method === "GET") return ["publisher", "owner"];
+  if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "open" && method === "POST") return ["publisher"];
+  if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "reset" && method === "POST") return ["owner"];
   if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "reconcile" && method === "POST") return ["owner"];
   return [];
 }
@@ -514,11 +518,82 @@ async function handlePublisherApi(request, env) {
       return json({ ok: true, content_id: item.id, decision, status: decision === "approved" ? "approved" : "held", approval_id: approvalId });
     }
 
+    if (parts.length === 3 && parts[1] === "meta" && parts[2] === "circuit-breaker" && method === "GET") {
+      const state = await apiFirst(env, "SELECT is_open, reason, opened_at, opened_by, closed_at, closed_by, updated_at FROM publisher_circuit_breaker WHERE id = 1");
+      return json({ ok: true, open: state?.is_open === 1, reason: state?.reason || null,
+        opened_at: state?.opened_at || null, opened_by: state?.opened_by || null,
+        closed_at: state?.closed_at || null, closed_by: state?.closed_by || null,
+        updated_at: state?.updated_at || null });
+    }
+
+    if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "open" && method === "POST") {
+      const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
+      if (!reason) return json({ ok: false, error: "circuit_breaker_reason_required" }, 400);
+      const current = await apiFirst(env, "SELECT is_open FROM publisher_circuit_breaker WHERE id = 1");
+      if (current?.is_open === 1) return json({ ok: true, open: true, idempotent_replay: true });
+      await apiBatch(env, [
+        apiStatement(env, "INSERT INTO publisher_circuit_breaker (id,is_open,reason,opened_at,opened_by,closed_at,closed_by,updated_at) VALUES (1,1,?,?,?,NULL,NULL,?) ON CONFLICT(id) DO UPDATE SET is_open=1,reason=excluded.reason,opened_at=excluded.opened_at,opened_by=excluded.opened_by,closed_at=NULL,closed_by=NULL,updated_at=excluded.updated_at WHERE publisher_circuit_breaker.is_open=0", [reason,timestamp,principal.actor,timestamp]),
+        auditStatement(env, "publisher.circuit_breaker_opened", null, principal.actor, { reason }, timestamp)
+      ]);
+      const state = await apiFirst(env, "SELECT is_open, reason, opened_at, opened_by FROM publisher_circuit_breaker WHERE id = 1");
+      if (state?.is_open !== 1) return json({ ok: false, error: "circuit_breaker_state_conflict" }, 409);
+      return json({ ok: true, open: true, reason: state.reason, opened_at: state.opened_at, opened_by: state.opened_by });
+    }
+
+    if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "reset" && method === "POST") {
+      const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
+      if (body.manual_review_confirmed !== true || !reason) return json({ ok: false, error: "owner_manual_review_confirmation_required" }, 400);
+      const current = await apiFirst(env, "SELECT is_open FROM publisher_circuit_breaker WHERE id = 1");
+      if (current?.is_open !== 1) return json({ ok: false, error: "circuit_breaker_not_open" }, 409);
+      const results = await apiBatch(env, [
+        apiStatement(env, "UPDATE publisher_circuit_breaker SET is_open=0,reason=?,closed_at=?,closed_by=?,updated_at=? WHERE id=1 AND is_open=1", [reason,timestamp,principal.actor,timestamp]),
+        auditStatement(env, "publisher.circuit_breaker_reset", null, principal.actor, { reason, manual_review_confirmed: true }, timestamp)
+      ]);
+      if (results[0]?.meta?.changes !== 1) return json({ ok: false, error: "circuit_breaker_state_conflict" }, 409);
+      return json({ ok: true, open: false, closed_at: timestamp, closed_by: principal.actor });
+    }
+
+    if (parts.length === 2 && parts[1] === "publication-audit-events" && method === "POST") {
+      const eventType = body.event_type;
+      const reservationId = body.reservation_id;
+      const correlationId = body.correlation_id;
+      if (!["provider.request","provider.response","provider.ambiguous"].includes(eventType) ||
+          typeof reservationId !== "string" || !API_ID.test(reservationId) ||
+          typeof correlationId !== "string" || !/^[a-f0-9-]{36}$/i.test(correlationId)) {
+        return json({ ok: false, error: "invalid_provider_audit_event" }, 400);
+      }
+      const attempt = await apiFirst(env, "SELECT id,content_id,platform,account_id,state FROM publication_attempts WHERE id = ?", [reservationId]);
+      if (!attempt) return json({ ok: false, error: "publication_attempt_not_found" }, 404);
+      const requestHash = body.request_sha256 == null ? null : String(body.request_sha256).toLowerCase();
+      const httpStatus = body.http_status == null ? null : Number(body.http_status);
+      const providerId = body.provider_object_id == null ? null : String(body.provider_object_id).slice(0,256);
+      const errorCode = body.error_code == null ? null : String(body.error_code).slice(0,128);
+      if ((requestHash !== null && !API_HASH.test(requestHash)) ||
+          (httpStatus !== null && (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)) ||
+          (eventType === "provider.response" && httpStatus === null) ||
+          (providerId !== null && !providerId.trim()) ||
+          (errorCode !== null && !/^[A-Za-z0-9_.:-]{1,128}$/.test(errorCode))) {
+        return json({ ok: false, error: "invalid_provider_audit_fields" }, 400);
+      }
+      const existing = await apiFirst(env, "SELECT id,reservation_id,event_type FROM publisher_provider_audit WHERE correlation_id=? AND event_type=?", [correlationId,eventType]);
+      if (existing) return json({ ok: true, audit_event_id: existing.id, idempotent_replay: true });
+      const eventId = crypto.randomUUID();
+      await apiBatch(env, [
+        apiStatement(env, "INSERT INTO publisher_provider_audit (id,correlation_id,event_type,reservation_id,content_id,platform,account_id,request_sha256,http_status,provider_object_id,error_code,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+          [eventId,correlationId,eventType,reservationId,attempt.content_id,attempt.platform,attempt.account_id,requestHash,httpStatus,providerId,errorCode,timestamp]),
+        auditStatement(env, "provider." + eventType.slice("provider.".length), attempt.content_id, principal.actor,
+          { reservation_id: reservationId, platform: attempt.platform, account_id: attempt.account_id, correlation_id: correlationId, http_status: httpStatus, error_code: errorCode }, timestamp)
+      ]);
+      return json({ ok: true, audit_event_id: eventId }, 201);
+    }
+
     if (parts.length === 2 && parts[1] === "publication-reservations" && method === "POST") {
       const emergencyStopActive = env.PUBLISH_EMERGENCY_STOP !== "false";
       if (env.PUBLISH_ENABLED !== "true" || env.PUBLISH_DRY_RUN !== "false" || emergencyStopActive) {
         return json({ ok: false, error: "publication_reservations_disabled_by_safety_policy" }, 423);
       }
+      const circuit = await apiFirst(env, "SELECT is_open FROM publisher_circuit_breaker WHERE id = 1");
+      if (circuit?.is_open === 1) return json({ ok: false, error: "meta_circuit_breaker_open" }, 423);
       const platform = body.platform;
       const contentId = body.content_id;
       const accountId = body.account_id;
@@ -626,14 +701,14 @@ export default {
     if (url.pathname === "/health") {
       if (request.method !== "GET") return json({ ok: false, error: "method_not_allowed" }, 405);
       try {
-        const requiredTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events"];
+        const requiredTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker"];
         const requiredColumns = {
           content_items: ["caption_sha256"],
           approvals: ["caption_sha256"],
           review_evidence: ["caption_sha256"],
           publication_attempts: ["caption_sha256", "media_sha256", "account_id"]
         };
-        const tableRows = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('content_items','approvals','audit_events','content_targets','media_rights','media_evidence','review_evidence','publication_attempts','meta_webhook_events')").all();
+        const tableRows = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('content_items','approvals','audit_events','content_targets','media_rights','media_evidence','review_evidence','publication_attempts','meta_webhook_events','publisher_provider_audit','publisher_circuit_breaker')").all();
         const foundTables = new Set((tableRows?.results || []).map((row) => row.name));
         let schemaReady = requiredTables.every((name) => foundTables.has(name));
         if (schemaReady) {

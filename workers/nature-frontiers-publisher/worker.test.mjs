@@ -5,7 +5,7 @@ import worker from "./worker.js";
 const assetBytes = Buffer.from("jpeg-bytes");
 const hash = createHash("sha256").update(assetBytes).digest("hex");
 const makeRequest = (path, method = "GET", init = {}) => new Request(`https://publisher.example${path}`, { method, ...init });
-const allTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events"];
+const allTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker"];
 const schemaColumns = {
   content_items: ["caption_sha256"],
   approvals: ["caption_sha256"],

@@ -67,6 +67,32 @@ assert.deepEqual(calls[1].body, {
 });
 assert.equal(calls[2].body.platform_post_id, "meta-post-001");
 
+const lifecycleCalls = [];
+const lifecycleApi = createDurablePublisherApi({
+  baseUrl: "https://publisher.example", publisherSecret, publisherId, ownerSecret, ownerId,
+  now: () => now,
+  fetchImpl: async (url, init) => {
+    const claims = JSON.parse(Buffer.from(init.headers.authorization.split(".")[1], "base64url").toString("utf8"));
+    lifecycleCalls.push({ path: new URL(url).pathname, role: claims.role, body: init.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({ ok: true, open: false, audit_event_id: "audit-001", closed_by: ownerId }), { status: 200 });
+  }
+});
+assert.equal((await lifecycleApi.getCircuitBreaker()).open, false);
+assert.equal((await lifecycleApi.openCircuitBreaker({ reason: "Meta rate limit" })).open, false);
+assert.equal((await lifecycleApi.recordPublicationAudit({
+  eventType: "provider.request", reservationId: "attempt-123",
+  correlationId: "b9a7d89c-5a33-4c10-8b5e-0a1b2c3d4e5f", requestSha256: "a".repeat(64)
+})).audit_event_id, "audit-001");
+assert.equal((await lifecycleApi.resetCircuitBreaker({ reason: "reviewed", manualReviewConfirmed: true })).closed_by, ownerId);
+assert.deepEqual(lifecycleCalls.map((call) => [call.path, call.role]), [
+  ["/api/meta/circuit-breaker", "publisher"],
+  ["/api/meta/circuit-breaker/open", "publisher"],
+  ["/api/publication-audit-events", "publisher"],
+  ["/api/meta/circuit-breaker/reset", "owner"]
+]);
+assert.equal(lifecycleCalls[2].body.request_sha256, "a".repeat(64));
+assert.equal(lifecycleCalls[3].body.manual_review_confirmed, true);
+
 assert.throws(() => createDurablePublisherApi({
   baseUrl: "http://publisher.example", publisherSecret, publisherId, ownerSecret, ownerId
 }), /trusted HTTPS/);

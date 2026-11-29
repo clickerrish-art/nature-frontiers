@@ -8,7 +8,8 @@ const migrationFiles = [
   "0002_meta_webhook_events.sql",
   "0003_media_evidence.sql",
   "0004_review_evidence.sql",
-  "0005_exact_caption_publication_binding.sql"
+  "0005_exact_caption_publication_binding.sql",
+  "0006_provider_audit_and_circuit_breaker.sql"
 ];
 const readMigration = (name) => readFileSync(new URL(name, migrationDir), "utf8");
 const db = new DatabaseSync(":memory:");
@@ -40,10 +41,11 @@ db.prepare(`INSERT INTO approvals
     "legacy-approval-001", "legacy-content-001", "legacy-reviewer", "approved", "a".repeat(64)
   );
 db.exec(readMigration(migrationFiles[4]));
+db.exec(readMigration(migrationFiles[5]));
 
 const requiredTables = [
   "content_items", "approvals", "audit_events", "content_targets",
-  "media_rights", "publication_attempts", "meta_webhook_events",
+  "media_rights", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker",
   "media_evidence", "review_evidence"
 ];
 const actualTables = db.prepare(
@@ -69,6 +71,7 @@ assert.equal(db.prepare("SELECT caption_sha256 FROM approvals WHERE id=?").get("
 const expectedIndexes = {
   content_items: ["idx_content_schedule"],
   publication_attempts: ["idx_attempt_content", "idx_attempt_exact_payload"],
+  publisher_provider_audit: ["idx_publisher_provider_audit_reservation"],
   meta_webhook_events: ["idx_meta_webhook_events_received_at"]
 };
 for (const [table, expected] of Object.entries(expectedIndexes)) {
@@ -80,6 +83,9 @@ const foreignKeys = (table) => db.prepare(`PRAGMA foreign_key_list(${table})`).a
 assert.ok(foreignKeys("approvals").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
 assert.ok(foreignKeys("content_targets").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
 assert.ok(foreignKeys("publication_attempts").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
+assert.ok(foreignKeys("publisher_provider_audit").some((fk) => fk.table === "publication_attempts" && fk.from === "reservation_id"));
+assert.ok(foreignKeys("publisher_provider_audit").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
+assert.ok(columns("publisher_circuit_breaker").includes("is_open"));
 assert.ok(foreignKeys("media_evidence").some((fk) => fk.table === "media_rights" && fk.from === "media_sha256"));
 assert.ok(foreignKeys("review_evidence").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
 

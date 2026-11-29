@@ -24,6 +24,7 @@
     "test:meta-oauth": "node --test workers/nature-frontiers-staging-recovered/meta-oauth.test.mjs workers/nature-frontiers-staging-recovered/auth-session.test.mjs",
     "test:phase1-recovery": "node --test --test-reporter=spec workers/phase1-media-recovery/*.test.mjs workers/phase1-media-worker/*.test.mjs",
     "test:durable-publisher-api": "node scripts/test-durable-publisher-api.mjs",
-    "test:publisher-schema": "node workers/nature-frontiers-publisher/migration-schema.test.mjs"
+    "test:publisher-schema": "node workers/nature-frontiers-publisher/migration-schema.test.mjs",
+    "test:facebook-durable-publisher": "node scripts/test-facebook-durable-publisher.mjs"
   }
 }
