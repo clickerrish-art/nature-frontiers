@@ -23,7 +23,7 @@ const localMediaTransformations={
     if(options?.mode!=="video"||!/^\d+(?:\.\d+)?s$/.test(options?.duration||""))return new Response("invalid local transform request",{status:400});
     const inputBytes=await new Response(stream).arrayBuffer();
     if(inputBytes.byteLength<24)return new Response("local video fixture was truncated",{status:422});
-    return new Response(new Uint8Array(32).fill(0x4d),{status:200,headers:{"Content-Type":"video/mp4"}});
+    return new Response(inputBytes,{status:200,headers:{"Content-Type":"video/mp4"}});
    }};
   }};
  }
@@ -45,6 +45,7 @@ export default {
    if(!Array.isArray(input.fixtures)||input.fixtures.length!==4)return json({error:"Exactly four real media fixtures are required"},400);
    const allowed=new Map(baseFixtures.map(item=>[item.key,item.mimeType]));
    const loaded=[];
+   if(new Set(input.fixtures.map(item=>item?.key)).size!==4)return json({error:"Duplicate fixture keys are not allowed"},400);
    for(const fixture of input.fixtures){
     if(!fixture||!allowed.has(fixture.key)||allowed.get(fixture.key)!==fixture.mimeType||typeof fixture.base64!=="string"||fixture.base64.length>6*1024*1024||!/^[a-f0-9]{64}$/.test(fixture.sha256||""))return json({error:"Fixture key, MIME type, base64 or SHA-256 is invalid"},400);
     let bytes;try{const raw=atob(fixture.base64);bytes=Uint8Array.from(raw,char=>char.charCodeAt(0));}catch{return json({error:"Fixture base64 is invalid"},400)}
@@ -54,7 +55,6 @@ export default {
     fixtureObjects.set(fixture.key,bytes);
     loaded.push({key:fixture.key,mimeType:fixture.mimeType,byteLength:bytes.byteLength,sha256:actual});
    }
-   if(new Set(loaded.map(item=>item.key)).size!==4)return json({error:"Duplicate fixture keys are not allowed"},400);
    return json({loaded,providerMutation:false});
   }
   if(url.pathname==="/__local_test/d1-batch-rollback"&&request.method==="POST"){
