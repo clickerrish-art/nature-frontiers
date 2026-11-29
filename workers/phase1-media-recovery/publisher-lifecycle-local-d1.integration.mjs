@@ -17,13 +17,13 @@ const quote=String.fromCharCode(39);const literal=value=>quote+String(value).rep
 const formatCases=createLocalPublisherMediaFixtures().map(fixture=>({
  ...fixture,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),
  mediaSha256:hash(fixture.bytes),rightsSha256:hash("rights:"+fixture.key+":"+randomUUID()),sourceSha256:hash("source:"+fixture.key+":"+randomUUID()),
- scheduledAt:new Date(Date.now()+4*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-format:"+randomUUID()
+ scheduledAt:new Date(Date.now()+8*24*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-format:"+randomUUID()
 }));
 
 const negativeCases=[
  {key:"missing-private-object",platform:"facebook",contentType:"feed_post",mimeType:"image/png",objectKey:"private-media/local-publisher-fixtures/missing-object.png",mediaSha256:hash("missing-object:"+randomUUID()),bytes:formatCases[0].bytes},
  {key:"mismatched-private-object-hash",platform:"facebook",contentType:"feed_post",mimeType:"image/png",objectKey:"private-media/local-publisher-fixtures/mismatched-hash.png",mediaSha256:hash("wrong-manifest-hash:"+randomUUID()),bytes:formatCases[0].bytes}
-].map(fixture=>({...fixture,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),rightsSha256:hash("negative-rights:"+randomUUID()),sourceSha256:hash("negative-source:"+randomUUID()),scheduledAt:new Date(Date.now()+5*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-negative:"+randomUUID()}));
+].map(fixture=>({...fixture,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),rightsSha256:hash("negative-rights:"+randomUUID()),sourceSha256:hash("negative-source:"+randomUUID()),scheduledAt:new Date(Date.now()+9*24*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-negative:"+randomUUID()}));
 const allFixtureCases=[...formatCases,...negativeCases];
 const formatFixtureSql=allFixtureCases.flatMap(item=>{
  const nowIso=new Date().toISOString(),account=item.platform==="facebook"?"1431329126735709":"local-instagram-account";
