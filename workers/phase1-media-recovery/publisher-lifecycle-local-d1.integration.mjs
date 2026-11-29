@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { randomBytes,randomUUID,createHash } from "node:crypto";
+import { spawn,spawnSync } from "node:child_process";
+import { readFile,readdir,writeFile,unlink } from "node:fs/promises";
+
+const CONFIG="workers/phase1-media-recovery/wrangler.local-d1.toml";
+const DB="nf-publisher-lifecycle-local-test";
+const BASE="http://127.0.0.1:8799";
+const OWNER="nf-phase2-rehearsal-owner";
+const token=randomBytes(32).toString("hex");
+const hash=value=>createHash("sha256").update(value).digest("hex");
+const literal=value=>"'"+String(value).replaceAll("'","''")+"'";
+function runWrangler(args){
+ const result=spawnSync("npx",["--yes","wrangler@4.169.0",...args],{encoding:"utf8",timeout:90000});
+ if(result.status!==0)throw new Error("Wrangler rehearsal command failed: "+(result.stderr||result.stdout||"unknown error").slice(-3000));
+ return result.stdout;
+}
+async function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
+async function call(path,body,method="POST",bearer=token){
+ const headers={};if(bearer)headers.Authorization="Bearer "+bearer;
+ if(body!==undefined)headers["Content-Type"]="application/json";
+ const response=await fetch(BASE+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+ let data=null;try{data=await response.json()}catch{}
+ return {status:response.status,data};
+}
+const content=randomUUID(),contentSafe=randomUUID(),contentAmbiguous=randomUUID(),slot=randomUUID(),slotSafe=randomUUID(),slotAmbiguous=randomUUID(),approval=randomUUID(),approvalSafe=randomUUID(),approvalAmbiguous=randomUUID(),rightsId=randomUUID();
+const media=hash(randomBytes(32)),rights=hash(randomBytes(32)),source=hash(randomBytes(32)),sourceSafe=hash(randomBytes(32)),sourceAmbiguous=hash(randomBytes(32));
+const scheduledAt=new Date(Date.now()+60*60*1000).toISOString(),scheduledAtSafe=new Date(Date.now()+2*60*60*1000).toISOString(),scheduledAtAmbiguous=new Date(Date.now()+3*60*60*1000).toISOString(),now=new Date().toISOString();
+const idempotency="nf-publisher-rehearsal:"+randomUUID(),idempotencySafe="nf-publisher-rehearsal:"+randomUUID(),idempotencyAmbiguous="nf-publisher-rehearsal:"+randomUUID();
+const sql=[
+ `INSERT INTO content_items(id,content_type,caption,media_url,media_sha256,status,created_at,updated_at) VALUES(${literal(content)},'reel','Synthetic isolated publisher lifecycle fixture','https://media.invalid/rehearsal.mp4',${literal(media)},'approved',${literal(now)},${literal(now)})`,
+  `INSERT INTO content_items(id,content_type,caption,media_url,media_sha256,status,created_at,updated_at) VALUES(${literal(contentSafe)},'reel','Synthetic safe lease expiry fixture','https://media.invalid/rehearsal.mp4',${literal(media)},'approved',${literal(now)},${literal(now)})`,
+  `INSERT INTO content_items(id,content_type,caption,media_url,media_sha256,status,created_at,updated_at) VALUES(${literal(contentAmbiguous)},'reel','Synthetic ambiguous lease expiry fixture','https://media.invalid/rehearsal.mp4',${literal(media)},'approved',${literal(now)},${literal(now)})`,
+ `INSERT INTO media_assets(media_sha256,storage_provider,object_key,media_url,mime_type,byte_length,provenance_json,validation_status,created_at) VALUES(${literal(media)},'r2',${literal("phase2-test/"+content+".mp4")},'https://media.invalid/rehearsal.mp4','video/mp4',100,'{}','pending',${literal(now)})`,
+ `UPDATE media_assets SET validation_status='passed' WHERE media_sha256=${literal(media)}`,
+ `INSERT INTO media_rights_evidence(id,media_sha256,rights_status,rights_holder,source_url,license_reference,permitted_platforms_json,permitted_uses_json,evidence_uri,evidence_sha256,verified_by,verified_at,created_at) VALUES(${literal(rightsId)},${literal(media)},'licensed','Synthetic test owner','https://media.invalid/source','TEST-ONLY','["facebook"]','["social_media"]','test://evidence',${literal(rights)},${literal(OWNER)},${literal(now)},${literal(now)})`,
+ `INSERT INTO content_revisions(content_id,revision,content_type,caption,media_url,media_sha256,payload_sha256,editor,created_at) VALUES(${literal(content)},1,'reel','Synthetic isolated publisher lifecycle fixture','https://media.invalid/rehearsal.mp4',${literal(media)},${literal(source)},${literal(OWNER)},${literal(now)})`,
+  `INSERT INTO content_revisions(content_id,revision,content_type,caption,media_url,media_sha256,payload_sha256,editor,created_at) VALUES(${literal(contentSafe)},1,'reel','Synthetic safe lease expiry fixture','https://media.invalid/rehearsal.mp4',${literal(media)},${literal(sourceSafe)},${literal(OWNER)},${literal(now)})`,
+  `INSERT INTO content_revisions(content_id,revision,content_type,caption,media_url,media_sha256,payload_sha256,editor,created_at) VALUES(${literal(contentAmbiguous)},1,'reel','Synthetic ambiguous lease expiry fixture','https://media.invalid/rehearsal.mp4',${literal(media)},${literal(sourceAmbiguous)},${literal(OWNER)},${literal(now)})`,
+ `INSERT INTO content_targets(content_id,platform,account_id,status) VALUES(${literal(content)},'facebook','1431329126735709','approved')`,
+  `INSERT INTO content_targets(content_id,platform,account_id,status) VALUES(${literal(contentSafe)},'facebook','1431329126735709','approved')`,
+  `INSERT INTO content_targets(content_id,platform,account_id,status) VALUES(${literal(contentAmbiguous)},'facebook','1431329126735709','approved')`,
+ `INSERT INTO approval_receipts(id,content_id,platform,decision,reviewer_id,payload_sha256,rights_evidence_sha256,policy_version,signed_receipt,approved_at,created_at) VALUES(${literal(approval)},${literal(content)},'facebook','approved',${literal(OWNER)},${literal(source)},${literal(rights)},'test-only','synthetic-test-receipt',${literal(now)},${literal(now)})`,
+  `INSERT INTO approval_receipts(id,content_id,platform,decision,reviewer_id,payload_sha256,rights_evidence_sha256,policy_version,signed_receipt,approved_at,created_at) VALUES(${literal(approvalSafe)},${literal(contentSafe)},'facebook','approved',${literal(OWNER)},${literal(sourceSafe)},${literal(rights)},'test-only','synthetic-safe-receipt',${literal(now)},${literal(now)})`,
+  `INSERT INTO approval_receipts(id,content_id,platform,decision,reviewer_id,payload_sha256,rights_evidence_sha256,policy_version,signed_receipt,approved_at,created_at) VALUES(${literal(approvalAmbiguous)},${literal(contentAmbiguous)},'facebook','approved',${literal(OWNER)},${literal(sourceAmbiguous)},${literal(rights)},'test-only','synthetic-ambiguous-receipt',${literal(now)},${literal(now)})`,
+ `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slot)},${literal(content)},'facebook',${literal(scheduledAt)},'Africa/Johannesburg','held',${literal(idempotency)},0,3,${literal(now)},${literal(now)})`,
+  `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slotSafe)},${literal(contentSafe)},'facebook',${literal(scheduledAtSafe)},'Africa/Johannesburg','held',${literal(idempotencySafe)},0,3,${literal(now)},${literal(now)})`,
+  `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slotAmbiguous)},${literal(contentAmbiguous)},'facebook',${literal(scheduledAtAmbiguous)},'Africa/Johannesburg','held',${literal(idempotencyAmbiguous)},0,3,${literal(now)},${literal(now)})`
+].join(";\n");
+let worker,stdout="",stderr="";
+async function stopWorker(){
+ if(worker&&worker.exitCode===null){
+  try{process.kill(-worker.pid,"SIGTERM")}catch{worker.kill("SIGTERM")}
+  await wait(1200);
+  if(worker.exitCode===null){try{process.kill(-worker.pid,"SIGKILL")}catch{worker.kill("SIGKILL")}}
+ }
+}
+async function startWorker(){
+ worker=spawn("npx",["--yes","wrangler@4.169.0","dev","--local","--config",CONFIG,"--ip","127.0.0.1","--port","8799"],{stdio:["ignore","pipe","pipe"],detached:true});
+ worker.stdout.on("data",chunk=>{stdout+=chunk.toString();});
+ worker.stderr.on("data",chunk=>{stderr+=chunk.toString();});
+ let health,lastHealth=null,lastFetchError=null;
+ for(let i=0;i<60;i++){
+  if(worker.exitCode!==null)throw new Error("Local D1 Worker exited before ready: "+JSON.stringify({exitCode:worker.exitCode,stderr:stderr.slice(-2000),stdout:stdout.slice(-1000)}));
+  try{
+   const response=await fetch(BASE+"/health",{signal:AbortSignal.timeout(2000)});
+   const body=await response.text();
+   lastHealth={status:response.status,body:body.slice(0,1200)};
+   if(response.ok){health=JSON.parse(body);break;}
+  }catch(error){lastFetchError=String(error);}
+  await wait(500);
+ }
+ assert.ok(health,"Local D1 Worker did not become ready: "+JSON.stringify({lastHealth,lastFetchError,stderr:stderr.slice(-2000),stdout:stdout.slice(-1000)}));
+ return health;
+}
+try{
+ const fixtureDir=new URL("./test-fixtures/durable-publisher-migrations/",import.meta.url);
+ const manifest=JSON.parse(await readFile(new URL("fixture-manifest.json",fixtureDir),"utf8"));
+ assert.equal(manifest.migrations.length,19,"exactly 19 source migrations are required");
+ const sqlFiles=(await readdir(fixtureDir)).filter(name=>/^\\d{4}_.+\\.sql$/.test(name)).sort();
+ assert.deepEqual(sqlFiles,manifest.migrations.map(item=>item.file).sort(),"local migration fixture file set differs from the pinned manifest");
+ for(const item of manifest.migrations){
+  const bytes=await readFile(new URL(item.file,fixtureDir));
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),item.sha256,"migration SHA-256 mismatch: "+item.file);
+ }
+ const localConfig=await readFile(new URL("./wrangler.local-d1.toml",import.meta.url),"utf8");
+ assert.match(localConfig,/database_id = "00000000-0000-0000-0000-000000000001"/);
+ assert.doesNotMatch(localConfig,/account_id|r2_buckets|\\[triggers\\]/i,"local config must have no account, R2 or cron binding");
+ assert.match(localConfig,/migrations_dir = "test-fixtures\\/durable-publisher-migrations"/);
+ runWrangler(["d1","migrations","apply",DB,"--local","--config",CONFIG]);
+ runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",sql]);
+ await writeFile(".dev.vars",[
+  "NF_PUBLISHER_REHEARSAL_OWNER_TOKEN="+token,
+  ""
+ ].join("\\n"),{mode:0o600});
+ const health=await startWorker();
+ assert.equal(health.status,"ready");assert.equal(health.database,"connected");
+ assert.equal(health.migrations,19);
+ assert.equal(health.planOnly,true);assert.equal(health.providerMutation,false);assert.equal(health.dispatchEnabled,false);
+ const missing=await call("/api/publisher/jobs",{}, "POST",null);assert.equal(missing.status,401);
+ const invalid=await call("/api/publisher/jobs",{}, "POST","deliberately-invalid-token");assert.equal(invalid.status,401);
+ const created=await call("/api/publisher/jobs",{scheduleSlotId:slot});assert.equal(created.status,201,JSON.stringify(created.data));
+ const jobId=created.data.jobId,payloadSha256=created.data.payloadSha256;
+ assert.equal(created.data.planOnly,true);assert.equal(created.data.providerMutation,false);
+ const rollback=await call("/__local_test/d1-batch-rollback",{jobId,payloadSha256});
+ assert.equal(rollback.status,200,JSON.stringify(rollback.data));
+ assert.equal(rollback.data.batchRejected,true,JSON.stringify(rollback.data));
+ assert.equal(rollback.data.rolledBack,true,JSON.stringify(rollback.data));
+ assert.equal(rollback.data.probeRows,0);
+ const listed=await call("/api/publisher/jobs",undefined,"GET");
+ assert.equal(listed.status,200);assert.ok(listed.data.jobs.some(x=>x.id===jobId));
+ const listedJob=listed.data.jobs.find(x=>x.id===jobId);
+ assert.equal(listedJob.adapter.adapterId,"meta-facebook-page-reel-worker-v1");
+ assert.equal(listedJob.adapter.status,"WORKER_NATIVE_PREPARE_ONLY");
+ assert.equal(listedJob.adapter.runtimeCompatible,true);
+ assert.equal(listedJob.adapter.dispatchEnabled,false);
+ assert.equal(listedJob.adapter.dispatchExport,"dispatchWorkerPublisherAdapter");
+ assert.equal(listedJob.adapter.providerMutation,false);
+ assert.equal(JSON.stringify(listed.data).includes("lease_token_sha256"),false);
+ const duplicate=await call("/api/publisher/jobs",{scheduleSlotId:slot});
+ assert.equal(duplicate.status,200);assert.equal(duplicate.data.jobId,jobId);assert.equal(duplicate.data.idempotent,true);
+ const approved=await call("/api/publisher/jobs/"+jobId+"/approve",{expectedHash:payloadSha256});assert.equal(approved.status,200,JSON.stringify(approved.data));
+ const claimed=await call("/api/publisher/jobs/"+jobId+"/claim",{expectedHash:payloadSha256,workerId:"cloudflare-build-rehearsal",leaseSeconds:120});assert.equal(claimed.status,200,JSON.stringify(claimed.data));
+ const leaseToken=claimed.data.leaseToken,workerRunId=claimed.data.workerRunId;
+ assert.ok(workerRunId);
+ const reserved=await call("/api/publisher/jobs/"+jobId+"/reserve-attempt",{expectedHash:payloadSha256,leaseToken});assert.equal(reserved.status,201,JSON.stringify(reserved.data));
+ assert.equal(reserved.data.workerRunId,workerRunId);
+ const interrupted=await call("/api/publisher/jobs/"+jobId+"/interrupt",{expectedHash:payloadSha256,leaseToken});assert.equal(interrupted.status,200,JSON.stringify(interrupted.data));
+ const recovered=await call("/api/publisher/jobs/"+jobId+"/recover",{expectedHash:payloadSha256,confirmNoProviderDispatch:true});assert.equal(recovered.status,200,JSON.stringify(recovered.data));
+ assert.equal(recovered.data.job.status,"retry_wait");assert.equal(recovered.data.providerMutation,false);
+ const history=await call("/api/publisher/jobs/"+jobId+"/history",undefined,"GET");assert.equal(history.status,200);
+ assert.ok(history.data.events.length>=8);
+ assert.equal(new Set(history.data.events.map(x=>x.sequence_no)).size,history.data.events.length);
+ assert.ok(history.data.events.some(x=>x.event_type==="attempt.reserved"));
+ assert.ok(history.data.events.some(x=>x.event_type==="attempt.reconciled.not_dispatched"));
+ 
+   const planner=await call("/api/publisher/planner",{});assert.equal(planner.status,200,JSON.stringify(planner.data));assert.ok(planner.data.created>=2);assert.equal(planner.data.providerMutation,false);
+   const plannedJobs=await call("/api/publisher/jobs",undefined,"GET");
+   const safeJob=plannedJobs.data.jobs.find(x=>x.schedule_slot_id===slotSafe),ambiguousJob=plannedJobs.data.jobs.find(x=>x.schedule_slot_id===slotAmbiguous);
+   assert.ok(safeJob);assert.ok(ambiguousJob);
+   const safeJobId=safeJob.id,safeHash=safeJob.payload_sha256,ambiguousJobId=ambiguousJob.id,ambiguousHash=ambiguousJob.payload_sha256;
+   const safePlanned=await call("/api/publisher/jobs/"+safeJobId,undefined,"GET");assert.ok(safePlanned.data.events.some(x=>x.actor==="system:publisher-planner"&&x.actor_role==="system"));
+  await call("/api/publisher/jobs/"+safeJobId+"/approve",{expectedHash:safeHash});
+  const competingClaims=await Promise.all([
+   call("/api/publisher/jobs/"+safeJobId+"/claim",{expectedHash:safeHash,workerId:"lease-reaper-safe-a"}),
+   call("/api/publisher/jobs/"+safeJobId+"/claim",{expectedHash:safeHash,workerId:"lease-reaper-safe-b"})
+  ]);
+  assert.deepEqual(competingClaims.map(x=>x.status).sort(),[200,409]);
+  const safeClaim=competingClaims.find(x=>x.status===200);
+  const safeState=await call("/api/publisher/jobs/"+safeJobId,undefined,"GET");
+  const expiredAt="2020-01-01T00:00:00.000Z";
+  const safeExpireSql="UPDATE publisher_jobs SET lease_expires_at="+literal(expiredAt)+",transition_seq=transition_seq+1,transition_type="+literal("test.lease.expired")+",transition_actor="+literal(OWNER)+",transition_details_json="+literal("{}")+",updated_at="+literal(expiredAt)+" WHERE id="+literal(safeJobId)+" AND status="+literal("leased")+" AND lease_generation="+safeState.data.job.lease_generation+" AND lease_owner="+literal(OWNER);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",safeExpireSql]);
+  const safeMaintenance=await call("/api/publisher/maintenance",{});assert.equal(safeMaintenance.status,200,JSON.stringify(safeMaintenance.data));assert.equal(safeMaintenance.data.recovered,1);assert.equal(safeMaintenance.data.providerMutation,false);
+  const safeAfter=await call("/api/publisher/jobs/"+safeJobId,undefined,"GET");assert.equal(safeAfter.data.job.status,"approved");assert.equal(safeAfter.data.job.lease_owner,null);
+  assert.ok(safeAfter.data.events.some(x=>x.actor==="system:publisher-lease-reaper"&&x.actor_role==="system"));
+  await call("/api/publisher/jobs/"+ambiguousJobId+"/approve",{expectedHash:ambiguousHash});
+  const ambiguousClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"lease-reaper-ambiguous"});assert.equal(ambiguousClaim.status,200,JSON.stringify(ambiguousClaim.data));
+  const ambiguousAttempt=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:ambiguousClaim.data.leaseToken});assert.equal(ambiguousAttempt.status,201,JSON.stringify(ambiguousAttempt.data));
+  const ambiguousState=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");
+  const ambiguousExpireSql="UPDATE publisher_jobs SET lease_expires_at="+literal(expiredAt)+",transition_seq=transition_seq+1,transition_type="+literal("test.lease.expired")+",transition_actor="+literal(OWNER)+",transition_details_json="+literal("{}")+",updated_at="+literal(expiredAt)+" WHERE id="+literal(ambiguousJobId)+" AND status="+literal("attempt_reserved")+" AND lease_generation="+ambiguousState.data.job.lease_generation+" AND lease_owner="+literal(OWNER);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",ambiguousExpireSql]);
+  const ambiguousMaintenance=await call("/api/publisher/maintenance",{});assert.equal(ambiguousMaintenance.status,200,JSON.stringify(ambiguousMaintenance.data));assert.equal(ambiguousMaintenance.data.reconciliationRequired,1);assert.equal(ambiguousMaintenance.data.providerMutation,false);
+  const ambiguousAfter=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");assert.equal(ambiguousAfter.data.job.status,"reconciliation_required");
+  assert.ok(ambiguousAfter.data.events.some(x=>x.actor==="system:publisher-lease-reaper"&&x.actor_role==="system"));
+  const ownerRecovery=await call("/api/publisher/jobs/"+ambiguousJobId+"/recover",{expectedHash:ambiguousHash,confirmNoProviderDispatch:true});assert.equal(ownerRecovery.status,200,JSON.stringify(ownerRecovery.data));assert.equal(ownerRecovery.data.job.status,"retry_wait");assert.equal(ownerRecovery.data.providerMutation,false);
+const isolated=await call("/api/system/status",undefined,"GET");assert.equal(isolated.status,404);
+ await stopWorker();
+ const restartedHealth=await startWorker();
+ assert.equal(restartedHealth.status,"ready");
+ const persisted=await call("/api/publisher/jobs/"+jobId+"/history",undefined,"GET");
+ assert.equal(persisted.status,200,JSON.stringify(persisted.data));
+ assert.ok(persisted.data.events.length>=history.data.events.length,"job/event history must survive Worker restart");
+ assert.ok(persisted.data.events.some(x=>x.event_type==="attempt.reserved"));
+ console.log(JSON.stringify({status:"PASS",target:DB,execution:"Wrangler local D1 only",migrationCount:19,migrationHashes:"PASS",health:"PASS",missingBearer:"401",invalidBearer:"401",create:"PASS",scheduledPlanner:"PASS",ownerScopedJobListing:"PASS",persistentIdempotency:"PASS",exactHashApproval:"PASS",concurrentClaim:"PASS (one winner, one conflict)",d1BatchRollback:"PASS",workerRunPersistence:"PASS",attemptWorkerRunBinding:"PASS",attemptReservation:"PASS",interruption:"PASS",ownerReconciliation:"PASS",appendOnlyHistory:"PASS",scheduledLeaseRecovery:"PASS",scheduledAmbiguousReconciliation:"PASS",workerRestartPersistence:"PASS",providerMutation:false,jobStatus:recovered.data.job.status,eventCount:persisted.data.events.length}));
+}catch(error){
+ console.error("Local publisher D1 integration failed:",String(error));
+ if(stderr)console.error(stderr.slice(-3000));
+ process.exitCode=1;
+}finally{
+ await stopWorker();
+ await unlink(".dev.vars").catch(()=>{});
+ await new Promise(resolve=>process.stdout.write("",resolve));
+ process.exit(process.exitCode||0);
+}
