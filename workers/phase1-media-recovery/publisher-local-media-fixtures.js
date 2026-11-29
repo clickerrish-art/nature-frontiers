@@ -65,9 +65,9 @@ const BufferlessBase64 = {
 };
 export function createLocalPublisherMediaFixtures() {
   return Object.freeze([
-    Object.freeze({ key: "local-publisher-fixtures/facebook-feed.png", platform: "facebook", contentType: "feed_post", mimeType: "image/png", bytes: pngFixture(), width: 1, height: 1 }),
-    Object.freeze({ key: "local-publisher-fixtures/facebook-reel.mp4", platform: "facebook", contentType: "reel", mimeType: "video/mp4", bytes: mp4Fixture(0x5a), width: 540, height: 960 }),
-    Object.freeze({ key: "local-publisher-fixtures/instagram-feed.jpg", platform: "instagram", contentType: "feed_post", mimeType: "image/jpeg", bytes: jpegFixture(), width: 320, height: 320 }),
-    Object.freeze({ key: "local-publisher-fixtures/instagram-reel.mp4", platform: "instagram", contentType: "reel", mimeType: "video/mp4", bytes: mp4Fixture(0x6b), width: 540, height: 960 })
+    Object.freeze({ key: "private-media/local-publisher-fixtures/facebook-feed.png", platform: "facebook", contentType: "feed_post", mimeType: "image/png", bytes: pngFixture(), width: 1, height: 1 }),
+    Object.freeze({ key: "private-media/local-publisher-fixtures/facebook-reel.mp4", platform: "facebook", contentType: "reel", mimeType: "video/mp4", bytes: mp4Fixture(0x5a), width: 540, height: 960 }),
+    Object.freeze({ key: "private-media/local-publisher-fixtures/instagram-feed.jpg", platform: "instagram", contentType: "feed_post", mimeType: "image/jpeg", bytes: jpegFixture(), width: 320, height: 320 }),
+    Object.freeze({ key: "private-media/local-publisher-fixtures/instagram-reel.mp4", platform: "instagram", contentType: "reel", mimeType: "video/mp4", bytes: mp4Fixture(0x6b), width: 540, height: 960 })
   ]);
 }
