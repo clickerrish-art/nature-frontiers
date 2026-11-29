@@ -24,7 +24,7 @@ function runMediaTool(command,args){
 const ffmpegVersion=runMediaTool("ffmpeg",["-version"]).split("\n")[0];
 runMediaTool("ffprobe",["-version"]);
 const generatedMedia=[
- {key:"private-media/local-publisher-fixtures/facebook-feed.png",filename:"facebook-feed.png",mimeType:"image/png",input:"color=c=0x2878b5:s=1x1:d=1",image:true,expected:{codec:"png",width:1,height:1}},
+ {key:"private-media/local-publisher-fixtures/facebook-feed.png",filename:"facebook-feed.png",mimeType:"image/png",input:"color=c=blue:s=2x2:d=1",image:true,expected:{codec:"png",width:2,height:2}},
  {key:"private-media/local-publisher-fixtures/instagram-feed.jpg",filename:"instagram-feed.jpg",mimeType:"image/jpeg",input:"color=c=0xd49a37:s=320x320:d=1",image:true,expected:{codec:"mjpeg",width:320,height:320}},
  {key:"private-media/local-publisher-fixtures/facebook-reel.mp4",filename:"facebook-reel.mp4",mimeType:"video/mp4",input:"color=c=blue:s=540x960:r=24:d=4",image:false,expected:{codec:"h264",width:540,height:960,frameRate:24,duration:4}},
  {key:"private-media/local-publisher-fixtures/instagram-reel.mp4",filename:"instagram-reel.mp4",mimeType:"video/mp4",input:"color=c=red:s=540x960:r=24:d=4",image:false,expected:{codec:"h264",width:540,height:960,frameRate:24,duration:4}}
