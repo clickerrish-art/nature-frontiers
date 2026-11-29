@@ -13,7 +13,7 @@ export async function executeFacebookPublication({
       typeof api.getCircuitBreaker !== "function" || typeof api.openCircuitBreaker !== "function") {
     throw new Error("Complete durable publisher API lifecycle is required.");
   }
-  if (!/^v\\d+\\.\\d+$/.test(graphVersion || "") || !pageId || !accessToken || !contentId || !message) {
+  if (!/^v\d+\.\d+$/.test(graphVersion || "") || !pageId || !accessToken || !contentId || !message) {
     throw new Error("Facebook provider configuration and approved durable content are required.");
   }
   const content = await api.getContent(contentId);
