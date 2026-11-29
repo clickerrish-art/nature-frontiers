@@ -703,7 +703,10 @@ async function handlePublisherApi(request, env) {
         return json({ ok: false, error: "current_approval_verified_rights_and_media_evidence_required" }, 409);
       }
       const activeAttempt = await apiFirst(env, "SELECT id FROM publication_attempts WHERE content_id = ? AND platform = ? AND state IN ('reserved','confirmed','ambiguous') LIMIT 1", [contentId, platform]);
-      if (activeAttempt) return json({ ok: false, error: "publication_already_reserved_or_unresolved" }, 409);
+      if (activeAttempt && activeAttempt.id !== existingKey?.id) return json({ ok: false, error: "publication_already_reserved_or_unresolved" }, 409);
+      if (existingKey) {
+        return json({ ok: true, reservation_id: existingKey.id, state: existingKey.state, provider_phase: existingKey.provider_phase, provider_container_id: existingKey.provider_container_id, started_at: existingKey.started_at, idempotent_replay: true });
+      }
 
       const reservationId = crypto.randomUUID();
       const results = await apiBatch(env, [
