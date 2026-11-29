@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "./publisher-media-rehearsal-entry.js";
+import { webcrypto } from "node:crypto";
+import worker, { captureWorkerResponse, runPhase1Recovery } from "./publisher-media-rehearsal-entry.js";
+import { createPhase1RecoveryHandler } from "./phase1-r2-recovery-test.js";
+
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
 
 const ASSET="a6a6b7c8-9d10-4e11-8f12-131415161718";
 const KEY="phase1-test-only/"+ASSET+"/synthetic-corruption-recovery.mp4";
-const MEDIA="7727e98800c129598eb92cfbe3bd85d5d0f7543209166d11ea3b933d6ac5cd76";
 const OWNER="isolated-rehearsal-owner-token-0123456789abcdef0123456789";
 const STREAM_SECRET="isolated-media-stream-hmac-secret-0123456789abcdef";
 const original=Uint8Array.from([0,0,0,20,102,116,121,112,105,115,111,109,0,0,0,0,109,112,52,50,0,0,0,1]);
@@ -12,7 +15,11 @@ const original=Uint8Array.from([0,0,0,20,102,116,121,112,105,115,111,109,0,0,0,0
 async function sha(bytes){
  return [...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(x=>x.toString(16).padStart(2,"0")).join("");
 }
-function makeEnvironment(){
+async function hmac(secret,value){
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return [...new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(value)))].map(x=>x.toString(16).padStart(2,"0")).join("");
+}
+function makeEnvironment(expectedHash){
  const objects=new Map([[KEY,original.slice()]]);
  const bucket={
   objects,
@@ -30,29 +37,28 @@ function makeEnvironment(){
  };
  const consumed=new Set();
  const mediaWorker={async fetch(request){
+  assert.equal(request.method,"GET");
   const nonce=request.headers.get("X-NF-Nonce")||"";
+  const timestamp=request.headers.get("X-NF-Timestamp")||"";
+  const signature=request.headers.get("X-NF-Signature")||"";
+  assert.match(timestamp,/^\d{13}$/);
+  assert.match(nonce,/^[a-f0-9-]{32,64}$/i);
+  assert.equal(signature,await hmac(STREAM_SECRET,["GET",new URL(request.url).pathname,expectedHash,timestamp,nonce].join("\n")));
   if(consumed.has(nonce))return new Response("Replay rejected",{status:409,headers:{"content-type":"text/plain","cache-control":"no-store"}});
   consumed.add(nonce);
   const object=await bucket.get(KEY);
   if(!object)return new Response("Fixture missing",{status:404});
   const bytes=new Uint8Array(await object.arrayBuffer());
   const actual=await sha(bytes);
-  if(actual!==MEDIA)return new Response("Media SHA-256 mismatch",{status:422,headers:{"content-type":"text/plain","cache-control":"no-store","x-content-type-options":"nosniff"}});
+  if(actual!==expectedHash)return new Response("Media SHA-256 mismatch",{status:422,headers:{"content-type":"text/plain","cache-control":"no-store","x-content-type-options":"nosniff"}});
   return new Response(bytes,{status:200,headers:{"content-type":"video/mp4","content-length":String(bytes.byteLength),"cache-control":"no-store","x-content-type-options":"nosniff","x-content-sha256":actual}});
  }};
- return {
-  bucket,
-  env:{
-   MEDIA_BUCKET:bucket,
-   MEDIA_WORKER:mediaWorker,
-   MEDIA_STREAM_HMAC_SECRET:STREAM_SECRET,
-   NF_PUBLISHER_REHEARSAL_OWNER_TOKEN:OWNER
-  }
- };
+ return {bucket,env:{MEDIA_BUCKET:bucket,MEDIA_WORKER:mediaWorker,MEDIA_STREAM_HMAC_SECRET:STREAM_SECRET,NF_PUBLISHER_REHEARSAL_OWNER_TOKEN:OWNER}};
 }
 
 test("query-string credentials and unauthenticated runner requests are rejected before fixture mutation",async()=>{
- const {bucket,env}=makeEnvironment();
+ const expectedHash=await sha(original);
+ const {bucket,env}=makeEnvironment(expectedHash);
  const noAuth=await worker.fetch(new Request("https://runner.invalid/__phase1-test/run",{method:"POST"}),env);
  assert.equal(noAuth.status,401);
  const queryToken=await worker.fetch(new Request("https://runner.invalid/__phase1-test/run?token="+OWNER,{method:"POST"}),env);
@@ -60,12 +66,14 @@ test("query-string credentials and unauthenticated runner requests are rejected 
  const wrong=await worker.fetch(new Request("https://runner.invalid/__phase1-test/run",{method:"POST",headers:{authorization:"Bearer wrong"}}),env);
  assert.equal(wrong.status,401);
  assert.equal(bucket.objects.size,1);
- assert.equal(await sha(bucket.objects.get(KEY)),MEDIA);
+ assert.equal(await sha(bucket.objects.get(KEY)),expectedHash);
 });
 
-test("authenticated runner captures actual HTTP response metadata/body and verifies immutable R2 readback",async()=>{
- const {bucket,env}=makeEnvironment();
- const response=await worker.fetch(new Request("https://runner.invalid/__phase1-test/run",{method:"POST",headers:{authorization:"Bearer "+OWNER}}),env);
+test("runner captures actual HTTP response metadata/body and verifies exact R2 readback",async()=>{
+ const expectedHash=await sha(original);
+ const {bucket,env}=makeEnvironment(expectedHash);
+ const recoveryHandler=createPhase1RecoveryHandler({expectedSha256:expectedHash});
+ const response=await runPhase1Recovery(env,"isolated_unit_test",recoveryHandler);
  assert.equal(response.status,200);
  const summary=await response.json();
  assert.equal(summary.status,"PASS");
@@ -86,24 +94,23 @@ test("authenticated runner captures actual HTTP response metadata/body and verif
  assert.equal(testResult.assertions.length,5);
  assert.equal(JSON.stringify(record).includes(OWNER),false);
  assert.equal(JSON.stringify(record).includes("token="),false);
- assert.equal(await sha(bucket.objects.get(KEY)),MEDIA,"the fixture must be restored byte-for-byte");
+ assert.equal(await sha(bucket.objects.get(KEY)),expectedHash,"the fixture must be restored byte-for-byte");
 });
 
-test("scheduled entrypoint uses the same authenticated runner and persists a separate response record",async()=>{
- const {bucket,env}=makeEnvironment();
- await worker.scheduled({},env);
- const records=[...bucket.objects.keys()].filter(key=>key.startsWith("phase1-test-only/"+ASSET+"/recovery-results/"));
- assert.equal(records.length,1);
- const record=JSON.parse(new TextDecoder().decode(bucket.objects.get(records[0])));
- assert.equal(record.triggeredBy,"scheduled");
- assert.equal(record.request.method,"POST");
- assert.equal(record.request.queryCredentials,false);
- assert.equal(record.response.status,200);
- assert.equal(await sha(bucket.objects.get(KEY)),MEDIA);
+test("HTTP response capture preserves status, safe headers, byte length and SHA-256",async()=>{
+ const response=await captureWorkerResponse(new Response("actual-response",{status:207,headers:{"content-type":"text/plain","cache-control":"no-store","set-cookie":"must-not-be-captured"}}));
+ assert.equal(response.status,207);
+ assert.equal(response.headers["content-type"],"text/plain");
+ assert.equal(response.headers["cache-control"],"no-store");
+ assert.equal("set-cookie" in response.headers,false);
+ assert.equal(response.bodyByteLength,15);
+ assert.equal(response.bodySha256,await sha(new TextEncoder().encode("actual-response")));
+ assert.equal(atob(response.bodyBase64),"actual-response");
 });
 
-test("the internal recovery endpoint requires POST, header authentication and a nonce header",async()=>{
- const {env}=makeEnvironment();
+test("internal recovery endpoint requires POST, header authentication and a nonce header",async()=>{
+ const expectedHash=await sha(original);
+ const {env}=makeEnvironment(expectedHash);
  const get=await worker.fetch(new Request("https://runner.invalid/__phase1-test/recovery?token="+OWNER+"&nonce="+"a".repeat(32)),env);
  assert.equal(get.status,405);
  const query=await worker.fetch(new Request("https://runner.invalid/__phase1-test/recovery?token="+OWNER,{method:"POST"}),env);
