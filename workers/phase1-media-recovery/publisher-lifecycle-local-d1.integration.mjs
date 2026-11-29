@@ -131,7 +131,12 @@ try{
  const reserved=await call("/api/publisher/jobs/"+jobId+"/reserve-attempt",{expectedHash:payloadSha256,leaseToken});assert.equal(reserved.status,201,JSON.stringify(reserved.data));
  assert.equal(reserved.data.workerRunId,workerRunId);
  const releaseReserved=await call("/api/publisher/jobs/"+jobId+"/release",{expectedHash:payloadSha256,leaseToken});assert.equal(releaseReserved.status,409);
- const interrupted=await call("/api/publisher/jobs/"+jobId+"/interrupt",{expectedHash:payloadSha256,leaseToken});assert.equal(interrupted.status,200,JSON.stringify(interrupted.data));
+ const failInterrupt="CREATE TRIGGER local_fail_interrupt BEFORE UPDATE OF status ON publisher_jobs WHEN NEW.id="+literal(jobId)+" AND NEW.status='reconciliation_required' BEGIN SELECT RAISE(ABORT,'injected local interruption failure'); END";
+ runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failInterrupt]);
+ const interruptedFailure=await call("/api/publisher/jobs/"+jobId+"/interrupt",{expectedHash:payloadSha256,leaseToken});assert.ok(interruptedFailure.status>=500,JSON.stringify(interruptedFailure.data));
+ const unchangedAfterInterruptFailure=await call("/api/publisher/jobs/"+jobId,undefined,"GET");assert.equal(unchangedAfterInterruptFailure.data.job.status,"attempt_reserved");
+ runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_interrupt"]);
+  const interrupted=await call("/api/publisher/jobs/"+jobId+"/interrupt",{expectedHash:payloadSha256,leaseToken});assert.equal(interrupted.status,200,JSON.stringify(interrupted.data));
  const deniedRecovery=await call("/api/publisher/jobs/"+jobId+"/recover",{expectedHash:payloadSha256});assert.equal(deniedRecovery.status,409);
  const recovered=await call("/api/publisher/jobs/"+jobId+"/recover",{expectedHash:payloadSha256,confirmNoProviderDispatch:true});assert.equal(recovered.status,200,JSON.stringify(recovered.data));
  assert.equal(recovered.data.job.status,"retry_wait");assert.equal(recovered.data.providerMutation,false);
