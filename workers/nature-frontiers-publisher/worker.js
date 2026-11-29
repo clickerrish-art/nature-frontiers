@@ -257,9 +257,10 @@ function validMediaEvidence(record, caption, mediaHash) {
   return false;
 }
 
-function validReviewEvidence(record, contentId, mediaHash) {
+function validReviewEvidence(record, contentId, mediaHash, captionHash) {
   if (!record || record.content_id !== contentId || record.content_sha256 !== mediaHash ||
-      !record.reviewer || !record.reviewed_at || !Number.isFinite(Date.parse(record.reviewed_at))) return false;
+      record.caption_sha256 !== captionHash || !record.reviewer ||
+      !record.reviewed_at || !Number.isFinite(Date.parse(record.reviewed_at))) return false;
   return ["human_review_confirmed", "content_accuracy_confirmed", "wildlife_welfare_confirmed",
     "non_graphic_review_passed", "media_integrity_review_passed", "media_technical_review_passed",
     "watermark_scan_passed", "media_accessibility_confirmed", "script_originality_confirmed",
@@ -308,11 +309,28 @@ async function handlePublisherApi(request, env) {
           !safePublicHttps(body.media_url) || !API_HASH.test(mediaHash)) {
         return json({ ok: false, error: "invalid_content_record" }, 400);
       }
-      const results = await apiBatch(env, [
-        apiStatement(env, "INSERT INTO content_items (id, content_type, caption, media_url, media_sha256, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?)",
-          [id, body.content_type, body.caption, body.media_url, mediaHash, timestamp, timestamp]),
-        auditStatement(env, "content.draft_created", id, principal.actor, { content_type: body.content_type, media_sha256: mediaHash }, timestamp)
-      ]);
+      const captionHash = await sha256Hex(new TextEncoder().encode(body.caption));
+      const matchesContent = (row) => row && row.content_type === body.content_type &&
+        row.caption === body.caption && row.caption_sha256 === captionHash &&
+        row.media_url === body.media_url && row.media_sha256 === mediaHash;
+      const existing = await apiFirst(env, "SELECT id, content_type, caption, caption_sha256, media_url, media_sha256, status FROM content_items WHERE id = ?", [id]);
+      if (existing) {
+        if (!matchesContent(existing)) return json({ ok: false, error: "content_id_payload_conflict" }, 409);
+        return json({ ok: true, content_id: id, status: existing.status, idempotent_replay: true });
+      }
+      let results;
+      try {
+        results = await apiBatch(env, [
+          apiStatement(env, "INSERT INTO content_items (id, content_type, caption, media_url, media_sha256, caption_sha256, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?)",
+            [id, body.content_type, body.caption, body.media_url, mediaHash, captionHash, timestamp, timestamp]),
+          auditStatement(env, "content.draft_created", id, principal.actor, { content_type: body.content_type, caption_sha256: captionHash, media_sha256: mediaHash }, timestamp)
+        ]);
+      } catch (error) {
+        const raced = await apiFirst(env, "SELECT id, content_type, caption, caption_sha256, media_url, media_sha256, status FROM content_items WHERE id = ?", [id]);
+        if (matchesContent(raced)) return json({ ok: true, content_id: id, status: raced.status, idempotent_replay: true });
+        if (raced) return json({ ok: false, error: "content_id_payload_conflict" }, 409);
+        throw error;
+      }
       if (results[0]?.meta?.changes !== 1) return json({ ok: false, error: "content_not_created" }, 409);
       return json({ ok: true, content_id: id, status: "draft" }, 201);
     }
@@ -409,6 +427,7 @@ async function handlePublisherApi(request, env) {
       if (!item) return json({ ok: false, error: "content_not_found" }, 404);
       if (["publishing", "published"].includes(item.status)) return json({ ok: false, error: "review_evidence_locked_after_publication_starts" }, 409);
       const mediaHash = typeof body.content_sha256 === "string" ? body.content_sha256.toLowerCase() : "";
+      const captionHash = await sha256Hex(new TextEncoder().encode(item.caption));
       const fields = ["human_review_confirmed", "content_accuracy_confirmed", "wildlife_welfare_confirmed",
         "non_graphic_review_passed", "media_integrity_review_passed", "media_technical_review_passed",
         "watermark_scan_passed", "media_accessibility_confirmed", "script_originality_confirmed",
@@ -416,13 +435,14 @@ async function handlePublisherApi(request, env) {
       const creator = await getDraftCreator(env, item.id);
       const reviewer = principal.actor;
       if (!creator || creator === reviewer) return json({ ok: false, error: "independent_reviewer_required" }, 403);
-      if (mediaHash !== item.media_sha256 || fields.some((field) => body[field] !== true)) {
+      if (mediaHash !== item.media_sha256 || item.caption_sha256 !== captionHash ||
+          body.caption_sha256 !== captionHash || fields.some((field) => body[field] !== true)) {
         return json({ ok: false, error: "exact_hash_human_editorial_and_safety_review_required" }, 400);
       }
       const values = fields.map(() => 1);
       const results = await apiBatch(env, [
-        apiStatement(env, "INSERT INTO review_evidence (content_id, content_sha256, human_review_confirmed, content_accuracy_confirmed, wildlife_welfare_confirmed, non_graphic_review_passed, media_integrity_review_passed, media_technical_review_passed, watermark_scan_passed, media_accessibility_confirmed, script_originality_confirmed, voiceover_originality_confirmed, reviewer, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(content_id, content_sha256) DO UPDATE SET human_review_confirmed=excluded.human_review_confirmed, content_accuracy_confirmed=excluded.content_accuracy_confirmed, wildlife_welfare_confirmed=excluded.wildlife_welfare_confirmed, non_graphic_review_passed=excluded.non_graphic_review_passed, media_integrity_review_passed=excluded.media_integrity_review_passed, media_technical_review_passed=excluded.media_technical_review_passed, watermark_scan_passed=excluded.watermark_scan_passed, media_accessibility_confirmed=excluded.media_accessibility_confirmed, script_originality_confirmed=excluded.script_originality_confirmed, voiceover_originality_confirmed=excluded.voiceover_originality_confirmed, reviewer=excluded.reviewer, reviewed_at=excluded.reviewed_at",
-          [item.id, mediaHash, ...values, reviewer, timestamp]),
+        apiStatement(env, "INSERT INTO review_evidence (content_id, content_sha256, caption_sha256, human_review_confirmed, content_accuracy_confirmed, wildlife_welfare_confirmed, non_graphic_review_passed, media_integrity_review_passed, media_technical_review_passed, watermark_scan_passed, media_accessibility_confirmed, script_originality_confirmed, voiceover_originality_confirmed, reviewer, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(content_id, content_sha256) DO UPDATE SET caption_sha256=excluded.caption_sha256, human_review_confirmed=excluded.human_review_confirmed, content_accuracy_confirmed=excluded.content_accuracy_confirmed, wildlife_welfare_confirmed=excluded.wildlife_welfare_confirmed, non_graphic_review_passed=excluded.non_graphic_review_passed, media_integrity_review_passed=excluded.media_integrity_review_passed, media_technical_review_passed=excluded.media_technical_review_passed, watermark_scan_passed=excluded.watermark_scan_passed, media_accessibility_confirmed=excluded.media_accessibility_confirmed, script_originality_confirmed=excluded.script_originality_confirmed, voiceover_originality_confirmed=excluded.voiceover_originality_confirmed, reviewer=excluded.reviewer, reviewed_at=excluded.reviewed_at",
+          [item.id, mediaHash, captionHash, ...values, reviewer, timestamp]),
         apiStatement(env, "UPDATE content_items SET status = 'held', updated_at = ? WHERE id = ? AND status IN ('needs_review','approved','scheduled')", [timestamp, item.id]),
         auditStatement(env, "content.review_evidence_recorded", item.id, reviewer, { content_sha256: mediaHash, review_checks: fields.length }, timestamp)
       ]);
@@ -437,7 +457,7 @@ async function handlePublisherApi(request, env) {
       const evidence = await apiFirst(env, "SELECT * FROM media_evidence WHERE media_sha256 = ?", [item.media_sha256]);
       const reviewEvidence = await apiFirst(env, "SELECT * FROM review_evidence WHERE content_id = ? AND content_sha256 = ?", [item.id, item.media_sha256]);
       if (!validRightsRecord(rights) || !validMediaEvidence(evidence, item.caption, item.media_sha256) ||
-          !validReviewEvidence(reviewEvidence, item.id, item.media_sha256)) {
+          !validReviewEvidence(reviewEvidence, item.id, item.media_sha256, item.caption_sha256)) {
         return json({ ok: false, error: "verified_rights_media_evidence_and_human_review_required" }, 409);
       }
       const results = await apiBatch(env, [
@@ -456,8 +476,10 @@ async function handlePublisherApi(request, env) {
       const reviewer = principal.actor;
       const creator = await getDraftCreator(env, item.id);
       const mediaHash = typeof body.content_sha256 === "string" ? body.content_sha256.toLowerCase() : "";
+      const captionHash = await sha256Hex(new TextEncoder().encode(item.caption));
       if (!creator || creator === reviewer) return json({ ok: false, error: "independent_reviewer_required" }, 403);
-      if (!["approved", "rejected"].includes(decision) || mediaHash !== item.media_sha256) {
+      if (!["approved", "rejected"].includes(decision) || mediaHash !== item.media_sha256 ||
+          item.caption_sha256 !== captionHash || body.caption_sha256 !== captionHash) {
         return json({ ok: false, error: "approval_fields_or_media_hash_invalid" }, 400);
       }
       if (decision === "approved") {
@@ -465,14 +487,14 @@ async function handlePublisherApi(request, env) {
         const evidence = await apiFirst(env, "SELECT * FROM media_evidence WHERE media_sha256 = ?", [item.media_sha256]);
         const reviewEvidence = await apiFirst(env, "SELECT * FROM review_evidence WHERE content_id = ? AND content_sha256 = ?", [item.id, item.media_sha256]);
         if (!validRightsRecord(rights) || !validMediaEvidence(evidence, item.caption, item.media_sha256) ||
-            !validReviewEvidence(reviewEvidence, item.id, item.media_sha256)) {
+            !validReviewEvidence(reviewEvidence, item.id, item.media_sha256, captionHash)) {
           return json({ ok: false, error: "verified_rights_media_evidence_and_human_review_required" }, 409);
         }
       }
       const approvalId = crypto.randomUUID();
       const results = await apiBatch(env, [
-        apiStatement(env, "INSERT INTO approvals (id, content_id, reviewer, decision, content_sha256, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM content_items WHERE id = ? AND status = 'needs_review' AND media_sha256 = ?)",
-          [approvalId, item.id, reviewer, decision, mediaHash, timestamp, item.id, mediaHash]),
+        apiStatement(env, "INSERT INTO approvals (id, content_id, reviewer, decision, content_sha256, caption_sha256, created_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM content_items WHERE id = ? AND status = 'needs_review' AND media_sha256 = ? AND caption_sha256 = ?)",
+          [approvalId, item.id, reviewer, decision, mediaHash, captionHash, timestamp, item.id, mediaHash, captionHash]),
         apiStatement(env, "UPDATE content_items SET status = ?, updated_at = ? WHERE id = ? AND status = 'needs_review' AND EXISTS (SELECT 1 FROM approvals WHERE id = ?)",
           [decision === "approved" ? "approved" : "held", timestamp, item.id, approvalId]),
         apiStatement(env, "INSERT INTO audit_events (id, event_type, content_id, actor, details_json, created_at) SELECT ?, 'content.approval_recorded', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM approvals WHERE id = ?)",
@@ -493,7 +515,8 @@ async function handlePublisherApi(request, env) {
       const idempotencyKey = body.idempotency_key;
       if (!["facebook", "instagram"].includes(platform) || typeof contentId !== "string" || !API_ID.test(contentId) ||
           typeof accountId !== "string" || !accountId.trim() || typeof idempotencyKey !== "string" || idempotencyKey.length < 8 || idempotencyKey.length > 128 ||
-          typeof body.media_sha256 !== "string" || !API_HASH.test(body.media_sha256)) {
+          typeof body.media_sha256 !== "string" || !API_HASH.test(body.media_sha256) ||
+          typeof body.caption_sha256 !== "string" || !API_HASH.test(body.caption_sha256)) {
         return json({ ok: false, error: "invalid_reservation_request" }, 400);
       }
       const configuredAccount = platform === "facebook" ? env.META_PAGE_ID : env.META_INSTAGRAM_USER_ID;
@@ -503,21 +526,25 @@ async function handlePublisherApi(request, env) {
       }
       const existingKey = await apiFirst(env, "SELECT * FROM publication_attempts WHERE idempotency_key = ?", [idempotencyKey]);
       if (existingKey) {
-        if (existingKey.content_id === contentId && existingKey.platform === platform) {
+        if (existingKey.content_id === contentId && existingKey.platform === platform &&
+            existingKey.account_id === accountId && existingKey.media_sha256 === body.media_sha256.toLowerCase() &&
+            existingKey.caption_sha256 === body.caption_sha256.toLowerCase()) {
           return json({ ok: true, reservation_id: existingKey.id, state: existingKey.state, idempotent_replay: true });
         }
         return json({ ok: false, error: "idempotency_key_conflict" }, 409);
       }
       const item = await apiFirst(env, "SELECT * FROM content_items WHERE id = ?", [contentId]);
-      if (!item || item.status !== "approved" || item.media_sha256 !== body.media_sha256.toLowerCase()) {
+      if (!item || item.status !== "approved" || item.media_sha256 !== body.media_sha256.toLowerCase() ||
+          item.caption_sha256 !== body.caption_sha256.toLowerCase()) {
         return json({ ok: false, error: "approved_content_or_exact_media_hash_required" }, 409);
       }
       const rights = await apiFirst(env, "SELECT * FROM media_rights WHERE media_sha256 = ?", [item.media_sha256]);
       const evidence = await apiFirst(env, "SELECT * FROM media_evidence WHERE media_sha256 = ?", [item.media_sha256]);
       const reviewEvidence = await apiFirst(env, "SELECT * FROM review_evidence WHERE content_id = ? AND content_sha256 = ?", [item.id, item.media_sha256]);
-      const approval = await apiFirst(env, "SELECT id, decision FROM approvals WHERE content_id = ? AND content_sha256 = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", [contentId, item.media_sha256]);
+      const approval = await apiFirst(env, "SELECT id, decision, caption_sha256 FROM approvals WHERE content_id = ? AND content_sha256 = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", [contentId, item.media_sha256]);
       if (!validRightsRecord(rights) || !validMediaEvidence(evidence, item.caption, item.media_sha256) ||
-          !validReviewEvidence(reviewEvidence, item.id, item.media_sha256) || approval?.decision !== "approved") {
+          !validReviewEvidence(reviewEvidence, item.id, item.media_sha256, item.caption_sha256) ||
+          approval?.decision !== "approved" || approval.caption_sha256 !== item.caption_sha256) {
         return json({ ok: false, error: "current_approval_verified_rights_and_media_evidence_required" }, 409);
       }
       const activeAttempt = await apiFirst(env, "SELECT id FROM publication_attempts WHERE content_id = ? AND platform = ? AND state IN ('reserved','confirmed','ambiguous') LIMIT 1", [contentId, platform]);
@@ -525,8 +552,8 @@ async function handlePublisherApi(request, env) {
 
       const reservationId = crypto.randomUUID();
       const results = await apiBatch(env, [
-        apiStatement(env, "INSERT INTO publication_attempts (id, content_id, platform, idempotency_key, state, started_at) SELECT ?, ?, ?, ?, 'reserved', ? WHERE EXISTS (SELECT 1 FROM content_items c WHERE c.id = ? AND c.status = 'approved' AND c.media_sha256 = ? AND EXISTS (SELECT 1 FROM approvals a WHERE a.content_id = c.id AND a.decision = 'approved' AND a.content_sha256 = c.media_sha256 AND a.rowid = (SELECT a2.rowid FROM approvals a2 WHERE a2.content_id = c.id ORDER BY a2.created_at DESC, a2.rowid DESC LIMIT 1)) AND EXISTS (SELECT 1 FROM media_evidence e WHERE e.media_sha256 = c.media_sha256) AND EXISTS (SELECT 1 FROM review_evidence re WHERE re.content_id = c.id AND re.content_sha256 = c.media_sha256 AND re.human_review_confirmed = 1 AND re.content_accuracy_confirmed = 1 AND re.wildlife_welfare_confirmed = 1 AND re.non_graphic_review_passed = 1 AND re.media_integrity_review_passed = 1 AND re.media_technical_review_passed = 1 AND re.watermark_scan_passed = 1 AND re.media_accessibility_confirmed = 1 AND re.script_originality_confirmed = 1 AND re.voiceover_originality_confirmed = 1) AND EXISTS (SELECT 1 FROM media_rights r WHERE r.media_sha256 = c.media_sha256 AND r.rights_status IN ('licensed','owned','public_domain') AND r.verified_by IS NOT NULL AND r.verified_at IS NOT NULL AND (r.expires_at IS NULL OR r.expires_at > ?))) AND NOT EXISTS (SELECT 1 FROM publication_attempts p WHERE p.content_id = ? AND p.platform = ? AND p.state IN ('reserved','confirmed','ambiguous'))",
-          [reservationId, contentId, platform, idempotencyKey, timestamp, contentId, body.media_sha256.toLowerCase(), timestamp, contentId, platform]),
+        apiStatement(env, "INSERT INTO publication_attempts (id, content_id, platform, idempotency_key, state, started_at, caption_sha256, media_sha256, account_id) SELECT ?, ?, ?, ?, 'reserved', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM content_items c WHERE c.id = ? AND c.status = 'approved' AND c.media_sha256 = ? AND c.caption_sha256 = ? AND EXISTS (SELECT 1 FROM approvals a WHERE a.content_id = c.id AND a.decision = 'approved' AND a.content_sha256 = c.media_sha256 AND a.caption_sha256 = c.caption_sha256 AND a.rowid = (SELECT a2.rowid FROM approvals a2 WHERE a2.content_id = c.id ORDER BY a2.created_at DESC, a2.rowid DESC LIMIT 1)) AND EXISTS (SELECT 1 FROM media_evidence e WHERE e.media_sha256 = c.media_sha256) AND EXISTS (SELECT 1 FROM review_evidence re WHERE re.content_id = c.id AND re.content_sha256 = c.media_sha256 AND re.caption_sha256 = c.caption_sha256 AND re.human_review_confirmed = 1 AND re.content_accuracy_confirmed = 1 AND re.wildlife_welfare_confirmed = 1 AND re.non_graphic_review_passed = 1 AND re.media_integrity_review_passed = 1 AND re.media_technical_review_passed = 1 AND re.watermark_scan_passed = 1 AND re.media_accessibility_confirmed = 1 AND re.script_originality_confirmed = 1 AND re.voiceover_originality_confirmed = 1) AND EXISTS (SELECT 1 FROM media_rights r WHERE r.media_sha256 = c.media_sha256 AND r.rights_status IN ('licensed','owned','public_domain') AND r.verified_by IS NOT NULL AND r.verified_at IS NOT NULL AND (r.expires_at IS NULL OR r.expires_at > ?))) AND NOT EXISTS (SELECT 1 FROM publication_attempts p WHERE p.content_id = c.id AND p.platform = ? AND p.state IN ('reserved','confirmed','ambiguous'))",
+          [reservationId, contentId, platform, idempotencyKey, timestamp, body.caption_sha256.toLowerCase(), body.media_sha256.toLowerCase(), accountId, contentId, body.media_sha256.toLowerCase(), body.caption_sha256.toLowerCase(), timestamp, platform]),
         apiStatement(env, "INSERT INTO content_targets (content_id, platform, account_id, status) SELECT ?, ?, ?, 'publishing' WHERE EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = 'reserved') ON CONFLICT(content_id, platform) DO UPDATE SET account_id = excluded.account_id, status = 'publishing'",
           [contentId, platform, accountId, reservationId]),
         apiStatement(env, "UPDATE content_items SET status = 'publishing', updated_at = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = 'reserved')",
