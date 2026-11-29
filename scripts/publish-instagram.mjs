@@ -43,8 +43,6 @@ const durableApi = createDurablePublisherApi({
   baseUrl: process.env.NATURE_FRONTIERS_PUBLISHER_API_URL,
   publisherSecret: process.env.PUBLISHER_DISPATCH_SECRET,
   publisherId: process.env.PUBLISHER_DISPATCH_ID,
-  ownerSecret: process.env.PUBLISHER_OWNER_SECRET,
-  ownerId: process.env.PUBLISHER_OWNER_ID
 });
 const contentId = process.env.NATURE_FRONTIERS_CONTENT_ID;
 if (!contentId) throw new Error("NATURE_FRONTIERS_CONTENT_ID must identify the independently approved durable content record.");
