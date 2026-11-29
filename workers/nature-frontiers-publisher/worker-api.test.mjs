@@ -111,7 +111,7 @@ tamperedTokenParts[2] = (tamperedTokenParts[2][0] === "A" ? "B" : "A") + tampere
 assert.equal((await call("/api/content", "GET", undefined, tamperedTokenParts.join("."))).status, 401);
 assert.equal((await call("/api/content", "POST", { content_type: "feed_post", caption: "x", media_url: "https://cdn.example.org/x.jpg", media_sha256: "a".repeat(64) }, "reviewer")).status, 403);
 assert.equal((await call("/api/content/crocodile-reel-001/approval", "POST", { decision: "approved", content_sha256: "a".repeat(64) }, "creator")).status, 403);
-assert.equal((await call("/api/publication-attempts/not-an-id/reconcile", "POST", { outcome: "ambiguous" }, "publisher")).status, 403);
+assert.equal((await call("/api/publication-attempts/not-an-id/reconcile", "POST", { outcome: "ambiguous" }, "publisher")).status, 404);
 const duplicateIdentityConfig = await worker.fetch(request("/api/content", "GET"), {
   ...env, PUBLISHER_REVIEWER_ID: env.PUBLISHER_CREATOR_ID
 });
