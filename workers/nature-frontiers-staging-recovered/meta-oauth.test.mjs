@@ -2,123 +2,162 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleMetaOAuth, metaGraphRead } from "./meta-oauth.js";
 
-test("Facebook OAuth requests only Page permissions and leaves Instagram unverified", async () => {
-  const db = {
-    prepare(sql) {
-      return {
-        bind(...values) { this.values = values; return this; },
-        async run() { return { meta: { changes: 1 } }; }
-      };
-    }
-  };
-  const env = {
-    NF_META_APP_ID: "test-app-id",
-    NF_META_APP_SECRET: "test-app-secret",
-    NF_META_REDIRECT_URI: "https://nature-frontiers-staging.example.workers.dev/api/meta/oauth/callback",
-    NF_ALLOWED_ORIGIN: "https://nature-frontiers-staging.example.workers.dev",
-    NF_META_TOKEN_ENCRYPTION_KEY: "x".repeat(48),
-    DB: db
-  };
-  const response = await handleMetaOAuth(
-    new Request("https://nature-frontiers-staging.example.workers.dev/api/meta/oauth/start", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ confirmation: "START META ACCOUNT CONNECTION" })
-    }),
-    env,
-    { user: { id: "nf-staging-owner" } }
+const origin = "https://nature-frontiers-staging.example.workers.dev";
+const encryptionSecret = "x".repeat(48);
+
+async function sealToken(token, secret, aad) {
+  const material = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+  const key = await crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt"]);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce, additionalData: new TextEncoder().encode(aad) },
+    key,
+    new TextEncoder().encode(token)
   );
-  assert.equal(response.status, 200);
-  const body = await response.json();
-  const authorization = new URL(body.authorizationUrl);
-  assert.equal(authorization.hostname, "www.facebook.com");
-  assert.deepEqual(authorization.searchParams.get("scope").split(","), [
-    "pages_show_list",
-    "pages_read_engagement",
-    "pages_manage_posts"
-  ]);
-  assert.equal(body.instagramLoginRequired, true);
-  assert.equal(body.providerMutations, false);
-  assert.equal(body.publishingEnabled, false);
-});
+  const encode = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  return { ciphertext: encode(ciphertext), nonce: encode(nonce) };
+}
 
-
-test("Facebook OAuth callback completes from one-time owner-bound state without requiring a browser session cookie", async () => {
-  const state = "a".repeat(64);
-  const stateHash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(state)))]
-    .map(value => value.toString(16).padStart(2, "0")).join("");
-  const owner = "nf-staging-owner";
-  const auditRows = [];
-  const stateRow = {
-    state_hash: stateHash,
-    expires_at: new Date(Date.now() + 60_000).toISOString(),
-    consumed_at: null,
-    redirect_uri: "https://nature-frontiers-staging.example.workers.dev/api/meta/oauth/callback",
-    initiating_subject: owner
-  };
-  const db = {
-    prepare(sql) {
-      return {
-        values: [],
-        bind(...values) { this.values = values; return this; },
-        async first() {
-          if (sql.includes("FROM oauth_states")) return stateRow;
-          if (sql.includes("FROM meta_connections")) return null;
-          return null;
-        },
-        async run() {
-          if (sql.startsWith("UPDATE oauth_states")) stateRow.consumed_at = this.values[0];
-          if (sql.startsWith("INSERT INTO audit_events")) auditRows.push(this.values);
-          return { meta: { changes: 1 } };
-        }
-      };
-    }
-  };
-  const env = {
-    NF_META_APP_ID: "test-app-id",
-    NF_META_APP_SECRET: "test-app-secret",
-    NF_META_REDIRECT_URI: "https://nature-frontiers-staging.example.workers.dev/api/meta/oauth/callback",
-    NF_ALLOWED_ORIGIN: "https://nature-frontiers-staging.example.workers.dev",
-    NF_META_TOKEN_ENCRYPTION_KEY: "x".repeat(48),
-    DB: db
-  };
+test("Meta OAuth start is blocked before DB mutation or external requests", async () => {
+  let dbCalls = 0;
+  let fetchCalls = 0;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input, init = {}) => {
-    assert.equal(init.redirect, "manual", "all Meta OAuth and Graph API requests must handle redirects manually");
-    const url = new URL(String(input));
-    if (url.pathname.endsWith("/oauth/access_token") && url.searchParams.has("code")) {
-      return Response.json({ access_token: "short-lived-test-token", expires_in: 3600 });
-    }
-    if (url.pathname.endsWith("/oauth/access_token") && url.searchParams.get("grant_type") === "fb_exchange_token") {
-      return Response.json({ access_token: "long-lived-test-token", expires_in: 5_000_000 });
-    }
-    if (url.pathname.endsWith("/me/permissions")) {
-      return Response.json({ data: [
-        { permission: "pages_show_list", status: "granted" },
-        { permission: "pages_read_engagement", status: "granted" },
-        { permission: "pages_manage_posts", status: "granted" }
-      ] });
-    }
-    if (url.pathname.endsWith("/me/accounts")) {
-      return Response.json({ data: [{ id: "page-123", name: "Nature Frontiers", access_token: "page-token", tasks: ["CREATE_CONTENT"] }] });
-    }
-    throw new Error("Unexpected Meta test request: " + url.pathname);
-  };
+  globalThis.fetch = async () => { fetchCalls += 1; throw new Error("network must not be called"); };
   try {
-    const request = new Request(
-      "https://nature-frontiers-staging.example.workers.dev/api/meta/oauth/callback?state=" + state + "&code=test-code"
+    const response = await handleMetaOAuth(
+      new Request(origin + "/api/meta/oauth/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ confirmation: "START META ACCOUNT CONNECTION" })
+      }),
+      { DB: { prepare() { dbCalls += 1; throw new Error("DB must not be touched"); } } },
+      { user: { id: "nf-staging-owner" } }
     );
-    const response = await handleMetaOAuth(request, env, null);
-    assert.equal(response.status, 303);
-    assert.equal(new URL(response.headers.get("Location")).pathname, "/");
-    assert.equal(stateRow.consumed_at !== null, true);
-    assert.equal(auditRows.length, 1);
-    assert.equal(auditRows[0][2], owner);
+    assert.equal(response.status, 423);
+    assert.equal((await response.json()).error, "oauth_write_flow_disabled_by_account_policy");
+    assert.equal(dbCalls, 0);
+    assert.equal(fetchCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
+test("Meta OAuth callback is blocked before state consumption, token exchange or persistence", async () => {
+  let dbCalls = 0;
+  let fetchCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetchCalls += 1; throw new Error("network must not be called"); };
+  try {
+    const response = await handleMetaOAuth(
+      new Request(origin + "/api/meta/oauth/callback?state=" + "a".repeat(64) + "&code=must-not-be-exchanged"),
+      { DB: { prepare() { dbCalls += 1; throw new Error("DB must not be touched"); } } },
+      null
+    );
+    assert.equal(response.status, 423);
+    assert.equal((await response.json()).error, "oauth_write_flow_disabled_by_account_policy");
+    assert.equal(dbCalls, 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("read-only Facebook identity verification uses Graph GET and requires only read permissions and ANALYZE task", async () => {
+  const pageToken = "existing-read-only-page-token";
+  const sealed = await sealToken(pageToken, encryptionSecret, "connection-1:page-123");
+  const row = {
+    id: "connection-1",
+    page_id: "page-123",
+    page_name: "Nature Frontiers",
+    instagram_business_account_id: null,
+    access_token_ciphertext: sealed.ciphertext,
+    access_token_nonce: sealed.nonce,
+    granted_permissions_json: JSON.stringify(["pages_show_list", "pages_read_engagement"]),
+    page_tasks_json: JSON.stringify(["ANALYZE"]),
+    status: "unverified"
+  };
+  const writes = [];
+  const db = {
+    prepare(sql) {
+      return {
+        values: [],
+        bind(...values) { this.values = values; return this; },
+        async first() { return sql.includes("FROM meta_connections") ? row : null; },
+        async run() { writes.push({ sql, values: this.values }); return { meta: { changes: 1 } }; }
+      };
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    calls.push({ url: String(input), method: init.method, authorization: new Headers(init.headers).get("authorization") });
+    return Response.json({ id: "page-123", name: "Nature Frontiers", instagram_business_account: null });
+  };
+  try {
+    const response = await handleMetaOAuth(
+      new Request(origin + "/api/meta/connections/connection-1/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ confirmation: "VERIFY NATURE FRONTIERS PAGE", expectedPageId: "page-123" })
+      }),
+      { NF_META_TOKEN_ENCRYPTION_KEY: encryptionSecret, NF_META_GRAPH_API_VERSION: "v27.0", DB: db },
+      { user: { id: "nf-staging-owner" } }
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).facebook.verified, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, "GET");
+    assert.match(calls[0].url, /graph\.facebook\.com\/v27\.0\/page-123/);
+    assert.equal(calls[0].authorization, "Bearer " + pageToken);
+    assert.equal(writes.length, 2);
+    assert.ok(writes.every(item => item.sql.startsWith("UPDATE meta_connections") || item.sql.startsWith("INSERT INTO audit_events")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("read-only identity verification rejects write-capable Page tasks", async () => {
+  const sealed = await sealToken("existing-page-token", encryptionSecret, "connection-2:page-456");
+  const row = {
+    id: "connection-2",
+    page_id: "page-456",
+    page_name: "Nature Frontiers",
+    access_token_ciphertext: sealed.ciphertext,
+    access_token_nonce: sealed.nonce,
+    granted_permissions_json: JSON.stringify(["pages_show_list", "pages_read_engagement"]),
+    page_tasks_json: JSON.stringify(["CREATE_CONTENT"]),
+    status: "unverified"
+  };
+  let writes = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() { return row; },
+        async run() { writes += 1; return { meta: { changes: 1 } }; }
+      };
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ id: "page-456", name: "Nature Frontiers" });
+  try {
+    await assert.rejects(
+      handleMetaOAuth(
+        new Request(origin + "/api/meta/connections/connection-2/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ confirmation: "VERIFY NATURE FRONTIERS PAGE", expectedPageId: "page-456" })
+        }),
+        { NF_META_TOKEN_ENCRYPTION_KEY: encryptionSecret, DB: db },
+        { user: { id: "nf-staging-owner" } }
+      ),
+      error => error?.status === 403 && /ANALYZE/.test(error.message)
+    );
+    assert.equal(writes, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("Meta Graph reads reject unexpected redirects without following them", async () => {
   const originalFetch = globalThis.fetch;
