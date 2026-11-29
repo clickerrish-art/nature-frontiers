@@ -53,10 +53,11 @@ export function createDurablePublisherApi({
   let origin;
   try {
     const parsed = new URL(baseUrl);
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
+        parsed.pathname !== "/" || parsed.search || parsed.hash) {
       throw new Error("invalid");
     }
-    origin = parsed.toString().replace(/\/$/, "");
+    origin = parsed.origin;
   } catch {
     throw new Error("NATURE_FRONTIERS_PUBLISHER_API_URL must be a trusted HTTPS Worker origin.");
   }
