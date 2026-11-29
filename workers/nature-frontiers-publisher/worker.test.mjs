@@ -150,4 +150,8 @@ assert.equal(streamedOversize.status, 413);
 const webhookMethod = await worker.fetch(makeRequest("/webhooks/meta", "PUT"), webhookEnv);
 assert.equal(webhookMethod.status, 405);
 
+// The source-controlled publisher entrypoint is fetch-only; scheduled/queue execution is not part of this Worker.
+assert.equal(worker.scheduled, undefined, "publisher Worker must not expose a scheduled handler");
+assert.equal(worker.queue, undefined, "publisher Worker must not expose a queue consumer");
+
 console.log("PASS: worker health/media routes and Meta webhook challenge, HMAC, schema, bounded body, minimal idempotent D1 persistence, and fail-closed acknowledgements");
