@@ -89,7 +89,7 @@ try{
  assert.match(localConfig,/migrations_dir = "test-fixtures\/durable-publisher-migrations"/);
  runWrangler(["d1","migrations","apply",DB,"--local","--config",CONFIG]);
  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",sql]);
- await writeFile(".dev.vars",[
+ await writeFile(new URL("./.dev.vars",import.meta.url),[
   "NF_PUBLISHER_REHEARSAL_OWNER_TOKEN="+token,
   ""
  ].join("\n"),{mode:0o600});
@@ -179,7 +179,7 @@ const isolated=await call("/api/system/status",undefined,"GET");assert.equal(iso
  process.exitCode=1;
 }finally{
  await stopWorker();
- await unlink(".dev.vars").catch(()=>{});
+ await unlink(new URL("./.dev.vars",import.meta.url)).catch(()=>{});
  await new Promise(resolve=>process.stdout.write("",resolve));
  process.exit(process.exitCode||0);
 }
