@@ -110,6 +110,10 @@ assert.equal((await call("/api/content", "GET", undefined, tamperedTokenParts.jo
 assert.equal((await call("/api/content", "POST", { content_type: "feed_post", caption: "x", media_url: "https://cdn.example.org/x.jpg", media_sha256: "a".repeat(64) }, "reviewer")).status, 403);
 assert.equal((await call("/api/content/crocodile-reel-001/approval", "POST", { decision: "approved", content_sha256: "a".repeat(64) }, "creator")).status, 403);
 assert.equal((await call("/api/publication-attempts/not-an-id/reconcile", "POST", { outcome: "ambiguous" }, "publisher")).status, 403);
+const duplicateIdentityConfig = await worker.fetch(request("/api/content", "GET"), {
+  ...env, PUBLISHER_REVIEWER_ID: env.PUBLISHER_CREATOR_ID
+});
+assert.equal(duplicateIdentityConfig.status, 503);
 
 const mediaHash = "a".repeat(64);
 const created = await call("/api/content", "POST", {
@@ -173,6 +177,7 @@ const reviewBody = {
   watermark_scan_passed: true, media_accessibility_confirmed: true,
   script_originality_confirmed: true, voiceover_originality_confirmed: true
 };
+assert.equal((await call("/api/content/crocodile-reel-001/review-evidence", "PUT", reviewBody, "creator")).status, 403);
 const incompleteReview = await call("/api/content/crocodile-reel-001/review-evidence", "PUT", {
   ...reviewBody, wildlife_welfare_confirmed: false
 }, "reviewer");
