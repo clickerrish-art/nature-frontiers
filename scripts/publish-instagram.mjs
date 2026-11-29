@@ -3,6 +3,9 @@ import { createInstagramApiClient } from "./instagram-runtime-api.mjs";
 import { createPublicMediaHost } from "./instagram-media-host.mjs";
 import { createGitHubInstagramStateStore } from "./instagram-state-store.mjs";
 import { runInstagramCampaign } from "./instagram-publisher.mjs";
+import { validateInstagramCampaign } from "./instagram-campaign-gate.mjs";
+import { createDurablePublisherApi } from "./durable-publisher-api.mjs";
+import { executeInstagramDurablePublication } from "./instagram-durable-publisher.mjs";
 
 const readJson = async (path) => JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
 const campaigns = await readJson("../data/instagram-campaigns.json");
@@ -33,9 +36,23 @@ const api = createInstagramApiClient({
   instagramUserId: process.env.INSTAGRAM_USER_ID,
   accessToken: process.env.INSTAGRAM_ACCESS_TOKEN
 });
-const result = await runInstagramCampaign({
-  campaign: approved[0], history: campaigns, products, policy,
-  env: process.env, stateStore, mediaHost, api
+const campaign = approved[0];
+const gate = validateInstagramCampaign(campaign, campaigns, policy);
+const durableApi = createDurablePublisherApi({
+  baseUrl: process.env.NATURE_FRONTIERS_PUBLISHER_API_URL,
+  publisherSecret: process.env.PUBLISHER_DISPATCH_SECRET,
+  publisherId: process.env.PUBLISHER_DISPATCH_ID,
+  ownerSecret: process.env.PUBLISHER_OWNER_SECRET,
+  ownerId: process.env.PUBLISHER_OWNER_ID
+});
+const contentId = process.env.NATURE_FRONTIERS_CONTENT_ID;
+if (!contentId) throw new Error("NATURE_FRONTIERS_CONTENT_ID must identify the independently approved durable content record.");
+const result = await executeInstagramDurablePublication({
+  durableApi, contentId, accountId: process.env.INSTAGRAM_USER_ID, campaign, gate,
+  runCampaign: () => runInstagramCampaign({
+    campaign, history: campaigns, products, policy,
+    env: process.env, stateStore, mediaHost, api
+  })
 });
 if (!result.ok) {
   console.error(`SAFE STOP [${result.code}]: ${result.message}`);
