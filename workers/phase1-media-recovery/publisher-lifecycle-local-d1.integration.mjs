@@ -19,7 +19,13 @@ const formatCases=createLocalPublisherMediaFixtures().map(fixture=>({
  mediaSha256:hash(fixture.bytes),rightsSha256:hash("rights:"+fixture.key+":"+randomUUID()),sourceSha256:hash("source:"+fixture.key+":"+randomUUID()),
  scheduledAt:new Date(Date.now()+4*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-format:"+randomUUID()
 }));
-const formatFixtureSql=formatCases.flatMap(item=>{
+
+const negativeCases=[
+ {key:"missing-private-object",platform:"facebook",contentType:"feed_post",mimeType:"image/png",objectKey:"private-media/local-publisher-fixtures/missing-object.png",mediaSha256:hash("missing-object:"+randomUUID()),bytes:formatCases[0].bytes},
+ {key:"mismatched-private-object-hash",platform:"facebook",contentType:"feed_post",mimeType:"image/png",objectKey:formatCases[0].key,mediaSha256:hash("wrong-manifest-hash:"+randomUUID()),bytes:formatCases[0].bytes}
+].map(fixture=>({...fixture,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),rightsSha256:hash("negative-rights:"+randomUUID()),sourceSha256:hash("negative-source:"+randomUUID()),scheduledAt:new Date(Date.now()+5*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-negative:"+randomUUID()}));
+const allFixtureCases=[...formatCases,...negativeCases];
+const formatFixtureSql=allFixtureCases.flatMap(item=>{
  const nowIso=new Date().toISOString(),account=item.platform==="facebook"?"1431329126735709":"local-instagram-account";
  const value=(v)=>literal(v);
  return [
@@ -364,6 +370,19 @@ const revokedApprovalAt=new Date().toISOString();
   const wrongHash=await call("/api/publisher/jobs/"+create.data.jobId+"/prepare",{expectedHash:"f".repeat(64)});
   assert.equal(wrongHash.status,409,"wrong expected hash must fail at the HTTP route");
  }
+
+ const fourFormatNegativeResults=[];
+ for(const fixture of negativeCases){
+  const create=await call("/api/publisher/jobs",{scheduleSlotId:fixture.slotId});
+  assert.equal(create.status,201,JSON.stringify({negativeFixture:fixture.key,response:create.data}));
+  const approve=await call("/api/publisher/jobs/"+create.data.jobId+"/approve",{expectedHash:create.data.payloadSha256});
+  assert.equal(approve.status,200,JSON.stringify(approve.data));
+  const prepare=await call("/api/publisher/jobs/"+create.data.jobId+"/prepare",{expectedHash:create.data.payloadSha256});
+  if(fixture.key==="missing-private-object")assert.equal(prepare.status,404,JSON.stringify(prepare.data));
+  else assert.equal(prepare.status,409,JSON.stringify(prepare.data));
+  fourFormatNegativeResults.push({case:fixture.key,httpStatus:prepare.status,expected:fixture.key==="missing-private-object"?404:409,providerMutation:false});
+ }
+
  const fourFormatDispatch=await call("/api/publisher/jobs/"+fourFormatResults[0].jobId+"/dispatch",{expectedHash:"f".repeat(64)});
  assert.equal(fourFormatDispatch.status,404);
 
@@ -378,7 +397,7 @@ const revokedApprovalAt=new Date().toISOString();
  assert.equal(persisted.status,200,JSON.stringify(persisted.data));
  assert.ok(persisted.data.events.length>=history.data.events.length,"job/event history must survive Worker restart");
  assert.ok(persisted.data.events.some(x=>x.event_type==="attempt.reserved"));
- console.log(JSON.stringify({status:"PASS",target:DB,execution:"Wrangler local D1 only",migrationCount:19,migrationHashes:"PASS",migrationFailureAtomicity:"PASS",migrationFailureReplay:"PASS",health:"PASS",missingBearer:"401",invalidBearer:"401",foreignOwner:"403",wrongPayloadHash:"409",invalidWorkerId:"400",create:"PASS",scheduledPlanner:"PASS",ownerScopedJobListing:"PASS",persistentIdempotency:"PASS",exactHashApproval:"PASS",concurrentClaim:"PASS (one winner, one conflict)",claimBatchRollback:"PASS",attemptBatchRollback:"PASS",attemptBatchFinalStatementRollback:"PASS",interruptionBatchRollback:"PASS",interruptionBatchFinalStatementRollback:"PASS",ownerRecoveryBatchRollback:"PASS",releaseBatchRollback:"PASS",leaseReaperBatchRollback:"PASS (both recovery paths)",d1BatchRollback:"PASS",workerRunPersistence:"PASS",attemptWorkerRunBinding:"PASS",attemptReservation:"PASS",wrongLeaseToken:"403",releaseReservedAttempt:"409",ownerRelease:"PASS",staleLeaseToken:"403",cancelTerminalProtection:"PASS",maxAttemptsEnforced:"PASS",ownerReconciliation:"PASS",appendOnlyHistory:"PASS",eventSequenceContiguous:"PASS",scheduledLeaseRecovery:"PASS",scheduledAmbiguousReconciliation:"PASS",approvalExpiryBoundary:"PASS (past and exact CURRENT_TIMESTAMP)",rightsExpiryBoundary:"PASS (past and exact CURRENT_TIMESTAMP)",contentRevisionSupersession:"PASS",workerRestartPersistence:"PASS",fourFormatHttpMatrix:fourFormatResults,wrongExpectedHash:"409 for all four formats",dispatchRoute:"404",providerMutation:false,jobStatus:recovered.data.job.status,eventCount:finalHistory.data.events.length}));
+ console.log(JSON.stringify({status:"PASS",target:DB,execution:"Wrangler local D1 only",migrationCount:19,migrationHashes:"PASS",migrationFailureAtomicity:"PASS",migrationFailureReplay:"PASS",health:"PASS",missingBearer:"401",invalidBearer:"401",foreignOwner:"403",wrongPayloadHash:"409",invalidWorkerId:"400",create:"PASS",scheduledPlanner:"PASS",ownerScopedJobListing:"PASS",persistentIdempotency:"PASS",exactHashApproval:"PASS",concurrentClaim:"PASS (one winner, one conflict)",claimBatchRollback:"PASS",attemptBatchRollback:"PASS",attemptBatchFinalStatementRollback:"PASS",interruptionBatchRollback:"PASS",interruptionBatchFinalStatementRollback:"PASS",ownerRecoveryBatchRollback:"PASS",releaseBatchRollback:"PASS",leaseReaperBatchRollback:"PASS (both recovery paths)",d1BatchRollback:"PASS",workerRunPersistence:"PASS",attemptWorkerRunBinding:"PASS",attemptReservation:"PASS",wrongLeaseToken:"403",releaseReservedAttempt:"409",ownerRelease:"PASS",staleLeaseToken:"403",cancelTerminalProtection:"PASS",maxAttemptsEnforced:"PASS",ownerReconciliation:"PASS",appendOnlyHistory:"PASS",eventSequenceContiguous:"PASS",scheduledLeaseRecovery:"PASS",scheduledAmbiguousReconciliation:"PASS",approvalExpiryBoundary:"PASS (past and exact CURRENT_TIMESTAMP)",rightsExpiryBoundary:"PASS (past and exact CURRENT_TIMESTAMP)",contentRevisionSupersession:"PASS",workerRestartPersistence:"PASS",fourFormatHttpMatrix:fourFormatResults,fourFormatNegativeHttpMatrix:fourFormatNegativeResults,wrongExpectedHash:"409 for all four formats",dispatchRoute:"404",providerMutation:false,jobStatus:recovered.data.job.status,eventCount:finalHistory.data.events.length}));
 }catch(error){
  console.error("Local publisher D1 integration failed:",String(error));
  if(stderr)console.error(stderr.slice(-3000));
