@@ -6,6 +6,7 @@ import { runInstagramCampaign } from "./instagram-publisher.mjs";
 import { validateInstagramCampaign } from "./instagram-campaign-gate.mjs";
 import { createDurablePublisherApi } from "./durable-publisher-api.mjs";
 import { executeInstagramDurablePublication } from "./instagram-durable-publisher.mjs";
+import { shouldOpenMetaCircuit, shouldOpenMetaCircuitFromUsage } from "./meta-error-policy.mjs";
 
 const readJson = async (path) => JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
 const campaigns = await readJson("../data/instagram-campaigns.json");
@@ -49,9 +50,14 @@ const contentId = process.env.NATURE_FRONTIERS_CONTENT_ID;
 if (!contentId) throw new Error("NATURE_FRONTIERS_CONTENT_ID must identify the independently approved durable content record.");
 const result = await executeInstagramDurablePublication({
   durableApi, contentId, accountId: process.env.INSTAGRAM_USER_ID, campaign, gate,
-  runCampaign: () => runInstagramCampaign({
+  shouldOpenCircuit: ({ status, code, message, headers }) =>
+    shouldOpenMetaCircuit({ status, code, message }) || shouldOpenMetaCircuitFromUsage({
+      app: headers?.app, page: headers?.page, businessUseCase: headers?.businessUseCase,
+      retryAfter: headers?.retryAfter
+    }),
+  runCampaign: ({ onProviderError }) => runInstagramCampaign({
     campaign, history: campaigns, products, policy,
-    env: process.env, stateStore, mediaHost, api
+    env: process.env, stateStore, mediaHost, api, onProviderError
   })
 });
 if (!result.ok) {
