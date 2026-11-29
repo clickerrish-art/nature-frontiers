@@ -39,6 +39,38 @@ Do not wire the rehearsal lifecycle into the recovered staging entrypoint as a s
 
 The isolated lifecycle entrypoint has a dedicated offline regression suite covering fetch-only exports, fail-closed health, missing/incorrect owner credentials, rejection of query-string credentials, and disabled planner/maintenance behavior without the exact plan-only gate. These tests do not call Cloudflare, D1, R2 or Meta.
 
+### Durable lifecycle state/schema reconciliation — offline findings
+
+The current lifecycle implementation defines these transitions:
+
+- `planned -> approved` (owner approval, exact payload hash).
+- `approved|retry_wait -> leased` (owner-bound lease, incremented lease generation, paired worker-run creation).
+- `leased -> approved` (owner-only release, only before an attempt is active).
+- `leased -> attempt_reserved` (attempt row plus worker-run and lease binding; provider mutation flag remains zero).
+- `attempt_reserved -> reconciliation_required` (interruption marks the attempt ambiguous and closes the worker run).
+- Expired `leased -> approved` (only before an attempt exists).
+- Owner-confirmed no-dispatch reconciliation moves an ambiguous/reserved attempt to failed and the job to `retry_wait` or `dead_letter`.
+- `planned|approved|retry_wait -> cancelled` (only without an active attempt).
+
+Every state-changing operation uses conditional updates and checks returned-row counts. The event-history endpoint reads `publisher_job_events`; the lifecycle's update helper relies on the database schema's transition-event mechanism to persist sequence, actor, hash and state history.
+
+**Schema comparison is BLOCKED / NOT_VERIFIED.** The PR's checked-in publisher migrations currently include `0001_initial_schema.sql`, `0003_media_evidence.sql` and `0004_review_evidence.sql`. The initial schema creates `publication_attempts` but does not define the lifecycle extension columns used by this code. The PR file inventory contains no checked-in `0016_durable_publisher_lifecycle.sql`, `0017_publisher_event_sequence_fix.sql`, `0018_publisher_worker_run_integrity.sql` or `0019_publisher_system_actor_audit.sql`, although the rehearsal entrypoint requires all four names in `d1_migrations`.
+
+The lifecycle additionally expects `publisher_jobs`, `publisher_job_events` and `worker_runs`, plus extended `publication_attempts` fields including `publisher_job_id`, `attempt_number`, `payload_sha256`, `lease_generation`, `worker_run_id`, `provider_mutation_started`, `retry_allowed`, reconciliation fields and transition actor fields. Their exact DDL, indexes, foreign keys, uniqueness constraints and event-generation mechanism are not present in the checked-in migration sources reviewed here. The planner-only unit test mocks a four-migration ledger and does not validate these tables or execute lifecycle transitions.
+
+Do not treat the lifecycle as schema-compatible or integrated until the exact disposable rehearsal DDL/migration sources are recovered and every referenced column, constraint, trigger and batch-CAS assumption is reconciled. No migration is to be created by guessing, and no D1 query or mutation is authorized by this review.
+
+### Exact-head CI evidence (2026-11-29)
+
+Commit `e2c5913d7c98615fb5cedcabd497d432d6623d9c` was the exact PR head when these checks completed:
+
+- Durable publisher Worker validation: run `46279140861`, conclusion `success`; its isolated recovery test step reported 24 tests, 24 passed, 0 failed, including the new lifecycle-entrypoint and fetch-only assertions.
+- Migration planner and D1 adapter contracts: 70 tests, 70 passed, 0 failed.
+- Publishing safety workflow: run `46279140824`, conclusion `success`.
+- Staging Meta OAuth validation: run `46279140832`, conclusion `success`.
+
+These are GitHub Actions results for that exact source commit. They establish offline CI only; they do not establish deployed v21 equivalence, live D1 schema parity, Cloudflare runtime behavior, or deployment readiness. The latest reviewed PR head is `e2c5913d7c98615fb5cedcabd497d432d6623d9c`; any subsequent commit requires fresh exact-head CI evidence.
+
 ### Distinct deployed Worker identities
 
 Do not conflate the isolated publisher test Worker with the recovered Nature Frontiers staging Worker. The isolated test deployment was reported as version 21 and its bundle was previously observed to contain a `scheduled()` handler. The separate `nature-frontiers-staging` deployment was recovered as version 25; its captured resource metadata lists only the `fetch` event handler, and its source snapshot has a different seven-module entrypoint bundle. The version-25 finding does not clear the version-21 mismatch.
