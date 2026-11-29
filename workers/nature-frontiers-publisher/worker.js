@@ -143,13 +143,49 @@ function auditStatement(env, eventType, contentId, actor, details, timestamp) {
 }
 
 const API_ROLE_CONFIG = [
-  { role: "creator", token: "PUBLISHER_CREATOR_TOKEN", identity: "PUBLISHER_CREATOR_ID" },
-  { role: "reviewer", token: "PUBLISHER_REVIEWER_TOKEN", identity: "PUBLISHER_REVIEWER_ID" },
-  { role: "publisher", token: "PUBLISHER_DISPATCH_TOKEN", identity: "PUBLISHER_DISPATCH_ID" },
-  { role: "owner", token: "PUBLISHER_OWNER_TOKEN", identity: "PUBLISHER_OWNER_ID" }
+  { role: "creator", token: "PUBLISHER_CREATOR_SECRET", identity: "PUBLISHER_CREATOR_ID" },
+  { role: "reviewer", token: "PUBLISHER_REVIEWER_SECRET", identity: "PUBLISHER_REVIEWER_ID" },
+  { role: "publisher", token: "PUBLISHER_DISPATCH_SECRET", identity: "PUBLISHER_DISPATCH_ID" },
+  { role: "owner", token: "PUBLISHER_OWNER_SECRET", identity: "PUBLISHER_OWNER_ID" }
 ];
 
-function resolveApiPrincipal(request, env) {
+function decodeBase64Url(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const base64 = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
+    const binary = atob(base64);
+    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  } catch { return null; }
+}
+
+async function verifyPublisherJwt(token, entry, nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (typeof token !== "string" || token.length > 4096) return false;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const headerBytes = decodeBase64Url(parts[0]);
+  const payloadBytes = decodeBase64Url(parts[1]);
+  const signature = decodeBase64Url(parts[2]);
+  if (!headerBytes || !payloadBytes || !signature) return false;
+  let header, claims;
+  try {
+    header = JSON.parse(new TextDecoder().decode(headerBytes));
+    claims = JSON.parse(new TextDecoder().decode(payloadBytes));
+  } catch { return false; }
+  if (!header || header.alg !== "HS256" || header.typ !== "JWT" ||
+      !claims || claims.role !== entry.role || claims.sub !== entry.actor ||
+      claims.aud !== "nature-frontiers-publisher-api" ||
+      !Number.isInteger(claims.iat) || !Number.isInteger(claims.exp) ||
+      claims.iat > nowSeconds + 30 || claims.exp <= nowSeconds ||
+      claims.exp <= claims.iat || claims.exp - claims.iat > 900 ||
+      typeof claims.jti !== "string" || !/^[a-f0-9-]{36}$/i.test(claims.jti)) return false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(entry.secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    return await crypto.subtle.verify("HMAC", key, signature, new TextEncoder().encode(parts[0] + "." + parts[1]));
+  } catch { return false; }
+}
+
+async function resolveApiPrincipal(request, env) {
   const authorization = request.headers.get("authorization") || "";
   const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
   const configured = API_ROLE_CONFIG.map((entry) => ({
@@ -163,10 +199,15 @@ function resolveApiPrincipal(request, env) {
       new Set(configured.map((entry) => entry.actor)).size !== configured.length) {
     return { error: "publisher_api_identity_configuration_invalid", status: 503 };
   }
-  const matches = configured.filter((entry) => constantTimeEqual(supplied, entry.secret));
-  if (matches.length !== 1) return { error: "unauthorized", status: 401 };
-  const { role, actor } = matches[0];
-  return { role, actor };
+  const parts = supplied.split(".");
+  const payloadBytes = parts.length === 3 ? decodeBase64Url(parts[1]) : null;
+  if (!payloadBytes) return { error: "unauthorized", status: 401 };
+  let claims;
+  try { claims = JSON.parse(new TextDecoder().decode(payloadBytes)); }
+  catch { return { error: "unauthorized", status: 401 }; }
+  const entry = configured.find((candidate) => candidate.role === claims?.role);
+  if (!entry || !(await verifyPublisherJwt(supplied, entry))) return { error: "unauthorized", status: 401 };
+  return { role: entry.role, actor: entry.actor, tokenId: claims.jti };
 }
 
 function requiredApiRoles(parts, method) {
@@ -238,7 +279,7 @@ async function apiBody(request) {
 }
 
 async function handlePublisherApi(request, env) {
-  const principal = resolveApiPrincipal(request, env);
+  const principal = await resolveApiPrincipal(request, env);
   if (principal.error) return json({ ok: false, error: principal.error }, principal.status);
   if (!env.DB) return json({ ok: false, error: "database_unavailable" }, 503);
 
