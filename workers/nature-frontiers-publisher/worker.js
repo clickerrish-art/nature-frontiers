@@ -142,6 +142,52 @@ function auditStatement(env, eventType, contentId, actor, details, timestamp) {
     [crypto.randomUUID(), eventType, contentId || null, actor, JSON.stringify(details), timestamp]);
 }
 
+const API_ROLE_CONFIG = [
+  { role: "creator", token: "PUBLISHER_CREATOR_TOKEN", identity: "PUBLISHER_CREATOR_ID" },
+  { role: "reviewer", token: "PUBLISHER_REVIEWER_TOKEN", identity: "PUBLISHER_REVIEWER_ID" },
+  { role: "publisher", token: "PUBLISHER_DISPATCH_TOKEN", identity: "PUBLISHER_DISPATCH_ID" },
+  { role: "owner", token: "PUBLISHER_OWNER_TOKEN", identity: "PUBLISHER_OWNER_ID" }
+];
+
+function resolveApiPrincipal(request, env) {
+  const authorization = request.headers.get("authorization") || "";
+  const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const configured = API_ROLE_CONFIG.map((entry) => ({
+    ...entry, secret: env[entry.token], actor: env[entry.identity]
+  }));
+  if (configured.some((entry) => typeof entry.secret !== "string" || entry.secret.length < 32 ||
+      typeof entry.actor !== "string" || !entry.actor.trim() || entry.actor.length > 200)) {
+    return { error: "publisher_api_not_configured", status: 503 };
+  }
+  if (new Set(configured.map((entry) => entry.secret)).size !== configured.length ||
+      new Set(configured.map((entry) => entry.actor)).size !== configured.length) {
+    return { error: "publisher_api_identity_configuration_invalid", status: 503 };
+  }
+  const matches = configured.filter((entry) => constantTimeEqual(supplied, entry.secret));
+  if (matches.length !== 1) return { error: "unauthorized", status: 401 };
+  const { role, actor } = matches[0];
+  return { role, actor };
+}
+
+function requiredApiRoles(parts, method) {
+  if (parts.length === 2 && parts[1] === "content" && method === "GET") return ["creator", "reviewer", "publisher", "owner"];
+  if (parts.length === 3 && parts[1] === "content" && method === "GET") return ["creator", "reviewer", "publisher", "owner"];
+  if (parts.length === 2 && parts[1] === "content" && method === "POST") return ["creator"];
+  if (parts.length === 4 && parts[1] === "content" && ["rights", "media-evidence", "review-evidence"].includes(parts[3]) && method === "PUT") return ["reviewer"];
+  if (parts.length === 4 && parts[1] === "content" && parts[3] === "submit-review" && method === "POST") return ["creator"];
+  if (parts.length === 4 && parts[1] === "content" && parts[3] === "approval" && method === "POST") return ["reviewer"];
+  if (parts.length === 2 && parts[1] === "publication-reservations" && method === "POST") return ["publisher"];
+  if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "reconcile" && method === "POST") return ["owner"];
+  return [];
+}
+
+async function getDraftCreator(env, contentId) {
+  const row = await apiFirst(env,
+    "SELECT actor FROM audit_events WHERE content_id = ? AND event_type = 'content.draft_created' ORDER BY created_at ASC, rowid ASC LIMIT 1",
+    [contentId]);
+  return row?.actor || null;
+}
+
 function validRightsRecord(record, now = Date.now()) {
   if (!record || !["licensed", "owned", "public_domain"].includes(record.rights_status)) return false;
   if (!record.verified_by || !record.verified_at || !Number.isFinite(Date.parse(record.verified_at))) return false;
@@ -192,15 +238,16 @@ async function apiBody(request) {
 }
 
 async function handlePublisherApi(request, env) {
-  if (!env.PUBLISHER_API_TOKEN) return json({ ok: false, error: "publisher_api_not_configured" }, 503);
-  const authorization = request.headers.get("authorization") || "";
-  const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-  if (!constantTimeEqual(supplied, env.PUBLISHER_API_TOKEN)) return json({ ok: false, error: "unauthorized" }, 401);
+  const principal = resolveApiPrincipal(request, env);
+  if (principal.error) return json({ ok: false, error: principal.error }, principal.status);
   if (!env.DB) return json({ ok: false, error: "database_unavailable" }, 503);
 
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter(Boolean);
   const method = request.method;
+  const allowedRoles = requiredApiRoles(parts, method);
+  if (!allowedRoles.length) return json({ ok: false, error: "not_found" }, 404);
+  if (!allowedRoles.includes(principal.role)) return json({ ok: false, error: "forbidden_role" }, 403);
   const timestamp = new Date().toISOString();
   const bodyResult = ["POST", "PUT"].includes(method) ? await apiBody(request) : null;
   if (bodyResult?.error) return json({ ok: false, error: bodyResult.error }, bodyResult.status);
@@ -223,7 +270,7 @@ async function handlePublisherApi(request, env) {
       const results = await apiBatch(env, [
         apiStatement(env, "INSERT INTO content_items (id, content_type, caption, media_url, media_sha256, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?)",
           [id, body.content_type, body.caption, body.media_url, mediaHash, timestamp, timestamp]),
-        auditStatement(env, "content.draft_created", id, "publisher_api", { content_type: body.content_type, media_sha256: mediaHash }, timestamp)
+        auditStatement(env, "content.draft_created", id, principal.actor, { content_type: body.content_type, media_sha256: mediaHash }, timestamp)
       ]);
       if (results[0]?.meta?.changes !== 1) return json({ ok: false, error: "content_not_created" }, 409);
       return json({ ok: true, content_id: id, status: "draft" }, 201);
@@ -254,7 +301,7 @@ async function handlePublisherApi(request, env) {
       }
       const record = {
         rights_status: status, rights_holder: body.rights_holder || null, source_url: body.source_url || null,
-        license_reference: body.license_reference || null, verified_by: body.verified_by || null,
+        license_reference: body.license_reference || null, verified_by: principal.actor,
         verified_at: body.verified_at || null, expires_at: body.expires_at || null
       };
       if (["licensed", "owned", "public_domain"].includes(status) && !validRightsRecord(record)) {
@@ -267,7 +314,7 @@ async function handlePublisherApi(request, env) {
         apiStatement(env, "UPDATE content_items SET status = 'held', updated_at = ? WHERE id = ? AND status IN ('needs_review','approved','scheduled')", [timestamp, item.id]),
         apiStatement(env, "DELETE FROM media_evidence WHERE media_sha256 = ?", [mediaHash]),
         apiStatement(env, "DELETE FROM review_evidence WHERE content_id = ?", [item.id]),
-        auditStatement(env, "media.rights_updated", item.id, "publisher_api", { media_sha256: mediaHash, rights_status: status, verified_by: record.verified_by }, timestamp)
+        auditStatement(env, "media.rights_updated", item.id, principal.actor, { media_sha256: mediaHash, rights_status: status, verified_by: record.verified_by }, timestamp)
       ]);
       if (results.some((result) => result?.success !== true)) return json({ ok: false, error: "rights_persistence_failed" }, 503);
       return json({ ok: true, content_id: item.id, rights_status: status });
@@ -281,7 +328,7 @@ async function handlePublisherApi(request, env) {
       const origin = body.media_origin;
       const rights = await apiFirst(env, "SELECT * FROM media_rights WHERE media_sha256 = ?", [item.media_sha256]);
       if (mediaHash !== item.media_sha256 || body.synthetic_visuals !== false || body.ai_generated_video !== false ||
-          body.provenance_review_passed !== true || typeof body.provenance_reviewer !== "string" || !body.provenance_reviewer.trim() ||
+          body.provenance_review_passed !== true ||
           typeof body.provenance_reviewed_at !== "string" || !Number.isFinite(Date.parse(body.provenance_reviewed_at)) ||
           !validRightsRecord(rights)) {
         return json({ ok: false, error: "media_provenance_or_rights_evidence_invalid" }, 400);
@@ -306,12 +353,12 @@ async function handlePublisherApi(request, env) {
       const results = await apiBatch(env, [
         apiStatement(env, "INSERT INTO media_evidence (media_sha256, media_origin, stock_footage_used, synthetic_visuals, ai_generated_video, source_creator, license_name, license_evidence_url, source_recording_id, original_camera_file_sha256, original_recording_retained, provenance_review_passed, provenance_reviewer, provenance_reviewed_at, on_screen_disclosure_text, on_screen_disclosure_media_sha256, caption_attribution, created_at) VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?) ON CONFLICT(media_sha256) DO UPDATE SET media_origin=excluded.media_origin, stock_footage_used=excluded.stock_footage_used, synthetic_visuals=0, ai_generated_video=0, source_creator=excluded.source_creator, license_name=excluded.license_name, license_evidence_url=excluded.license_evidence_url, source_recording_id=excluded.source_recording_id, original_camera_file_sha256=excluded.original_camera_file_sha256, original_recording_retained=excluded.original_recording_retained, provenance_review_passed=1, provenance_reviewer=excluded.provenance_reviewer, provenance_reviewed_at=excluded.provenance_reviewed_at, on_screen_disclosure_text=excluded.on_screen_disclosure_text, on_screen_disclosure_media_sha256=excluded.on_screen_disclosure_media_sha256, caption_attribution=excluded.caption_attribution, created_at=excluded.created_at",
           [mediaHash, origin, stock ? 1 : 0, body.source_creator || null, body.license_name || null, body.license_evidence_url || null,
-            body.source_recording_id || null, body.original_camera_file_sha256 || null, original ? 1 : null, body.provenance_reviewer.trim(),
+            body.source_recording_id || null, body.original_camera_file_sha256 || null, original ? 1 : null, principal.actor,
             body.provenance_reviewed_at, body.on_screen_disclosure_text || null, body.on_screen_disclosure_media_sha256 || null,
             body.caption_attribution || null, timestamp]),
         apiStatement(env, "UPDATE content_items SET status = 'held', updated_at = ? WHERE id = ? AND status IN ('needs_review','approved','scheduled')", [timestamp, item.id]),
         apiStatement(env, "DELETE FROM review_evidence WHERE content_id = ?", [item.id]),
-        auditStatement(env, "media.provenance_reviewed", item.id, body.provenance_reviewer.trim(), { media_sha256: mediaHash, media_origin: origin }, timestamp)
+        auditStatement(env, "media.provenance_reviewed", item.id, principal.actor, { media_sha256: mediaHash, media_origin: origin }, timestamp)
       ]);
       if (results[0]?.meta?.changes !== 1) return json({ ok: false, error: "media_evidence_persistence_failed" }, 503);
       return json({ ok: true, content_id: item.id, media_origin: origin, media_sha256: mediaHash });
@@ -326,8 +373,10 @@ async function handlePublisherApi(request, env) {
         "non_graphic_review_passed", "media_integrity_review_passed", "media_technical_review_passed",
         "watermark_scan_passed", "media_accessibility_confirmed", "script_originality_confirmed",
         "voiceover_originality_confirmed"];
-      const reviewer = typeof body.reviewer === "string" ? body.reviewer.trim() : "";
-      if (mediaHash !== item.media_sha256 || !reviewer || reviewer.length > 200 ||
+      const creator = await getDraftCreator(env, item.id);
+      const reviewer = principal.actor;
+      if (!creator || creator === reviewer) return json({ ok: false, error: "independent_reviewer_required" }, 403);
+      if (mediaHash !== item.media_sha256 ||
           typeof body.reviewed_at !== "string" || !Number.isFinite(Date.parse(body.reviewed_at)) ||
           fields.some((field) => body[field] !== true)) {
         return json({ ok: false, error: "exact_hash_human_editorial_and_safety_review_required" }, 400);
@@ -366,9 +415,11 @@ async function handlePublisherApi(request, env) {
       const item = await apiFirst(env, "SELECT * FROM content_items WHERE id = ?", [parts[2]]);
       if (!item) return json({ ok: false, error: "content_not_found" }, 404);
       const decision = body.decision;
-      const reviewer = typeof body.reviewer === "string" ? body.reviewer.trim() : "";
+      const reviewer = principal.actor;
+      const creator = await getDraftCreator(env, item.id);
       const mediaHash = typeof body.content_sha256 === "string" ? body.content_sha256.toLowerCase() : "";
-      if (!["approved", "rejected"].includes(decision) || !reviewer || reviewer.length > 200 || mediaHash !== item.media_sha256) {
+      if (!creator || creator === reviewer) return json({ ok: false, error: "independent_reviewer_required" }, 403);
+      if (!["approved", "rejected"].includes(decision) || mediaHash !== item.media_sha256) {
         return json({ ok: false, error: "approval_fields_or_media_hash_invalid" }, 400);
       }
       if (decision === "approved") {
@@ -442,8 +493,8 @@ async function handlePublisherApi(request, env) {
           [contentId, platform, accountId, reservationId]),
         apiStatement(env, "UPDATE content_items SET status = 'publishing', updated_at = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = 'reserved')",
           [timestamp, contentId, reservationId]),
-        apiStatement(env, "INSERT INTO audit_events (id, event_type, content_id, actor, details_json, created_at) SELECT ?, 'publication.reserved', ?, 'publisher_api', ?, ? WHERE EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = 'reserved')",
-          [crypto.randomUUID(), contentId, JSON.stringify({ platform, account_id: accountId, media_sha256: item.media_sha256, reservation_id: reservationId }), timestamp, reservationId])
+        apiStatement(env, "INSERT INTO audit_events (id, event_type, content_id, actor, details_json, created_at) SELECT ?, 'publication.reserved', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = 'reserved')",
+          [crypto.randomUUID(), contentId, principal.actor, JSON.stringify({ platform, account_id: accountId, media_sha256: item.media_sha256, reservation_id: reservationId }), timestamp, reservationId])
       ]);
       if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1 || results[2]?.meta?.changes !== 1) {
         return json({ ok: false, error: "reservation_state_or_concurrency_conflict" }, 409);
@@ -479,8 +530,8 @@ async function handlePublisherApi(request, env) {
           [targetStatus, remoteId, body.outcome === "confirmed" ? timestamp : null, attempt.content_id, attempt.platform, attemptId, body.outcome]),
         apiStatement(env, "UPDATE content_items SET status = ?, updated_at = ? WHERE id = ? AND status IN ('publishing','held') AND EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
           [contentStatus, timestamp, attempt.content_id, attemptId, body.outcome]),
-        apiStatement(env, "INSERT INTO audit_events (id, event_type, content_id, actor, details_json, created_at) SELECT ?, ?, ?, 'publisher_api', ?, ? WHERE EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
-          [crypto.randomUUID(), "publication." + body.outcome, attempt.content_id, JSON.stringify({ reservation_id: attemptId, platform: attempt.platform, platform_post_id: remoteId, error_code: body.error_code || null }), timestamp, attemptId, body.outcome])
+        apiStatement(env, "INSERT INTO audit_events (id, event_type, content_id, actor, details_json, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
+          [crypto.randomUUID(), "publication." + body.outcome, attempt.content_id, principal.actor, JSON.stringify({ reservation_id: attemptId, platform: attempt.platform, platform_post_id: remoteId, error_code: body.error_code || null }), timestamp, attemptId, body.outcome])
       ]);
       if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1 || results[2]?.meta?.changes !== 1) {
         return json({ ok: false, error: "reconciliation_state_conflict" }, 409);
