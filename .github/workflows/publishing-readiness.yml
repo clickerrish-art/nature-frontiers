@@ -18,6 +18,8 @@ on:
       - "scripts/instagram-state-store.mjs"
       - "scripts/instagram-publisher.mjs"
       - "scripts/publish-instagram.mjs"
+      - "scripts/instagram-durable-publisher.mjs"
+      - "scripts/test-instagram-durable-publisher.mjs"
       - "scripts/test-instagram-campaign.mjs"
       - "scripts/check-instagram-media.mjs"
       - "scripts/test-check-instagram-media.mjs"
@@ -130,7 +132,7 @@ jobs:
         run: node scripts/test-publishing-safety.mjs
 
   facebook-publisher:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
     permissions:
       contents: write
     needs: safety-tests
@@ -142,7 +144,11 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: "24"
+      - name: Run offline Facebook durable publisher contract (pull requests only)
+        if: github.event_name == 'pull_request'
+        run: npm run test:facebook-durable-publisher
       - name: Run gated Facebook Page adapter
+        if: github.event_name != 'pull_request'
         env:
           PUBLISH_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.live_publish_authorized == true && vars.PUBLISH_ENABLED == 'true' && 'true' || 'false' }} # Requires both repository opt-in and explicit per-run authorization; scheduled runs are always disabled
           PUBLISH_EMERGENCY_STOP: ${{ vars.PUBLISH_EMERGENCY_STOP || 'true' }} # Emergency stop is active by default; only an explicit false releases this independent gate
@@ -163,7 +169,7 @@ jobs:
         run: node scripts/publish-facebook.mjs
 
   instagram-preflight:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
     needs: safety-tests
@@ -175,7 +181,11 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: "24"
+      - name: Run offline Instagram media and read-only readiness contracts (pull requests only)
+        if: github.event_name == 'pull_request'
+        run: npm run test:instagram-media && npm run test:instagram-live-readiness
       - name: Verify Unified Login SUAT using read-only Meta GET requests
+        if: github.event_name == 'workflow_dispatch'
         env:
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
           INSTAGRAM_USER_ID: ${{ vars.INSTAGRAM_USER_ID || '17841413164146618' }}
@@ -183,7 +193,7 @@ jobs:
         run: node scripts/check-instagram-live-readiness.mjs
 
   instagram-publisher:
-    if: github.event_name == 'workflow_dispatch' && inputs.live_publish_authorized == true && github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.live_publish_authorized == true && github.ref == 'refs/heads/main')
     permissions:
       contents: write
     needs: [safety-tests, instagram-preflight]
@@ -195,7 +205,11 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: "24"
+      - name: Run offline durable Instagram publisher contract (pull requests only)
+        if: github.event_name == 'pull_request'
+        run: npm run test:instagram-campaign && npm run test:instagram-durable-publisher
       - name: Run fail-closed Instagram campaign publisher
+        if: github.event_name != 'pull_request'
         env:
           PUBLISH_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.live_publish_authorized == true && vars.PUBLISH_ENABLED == 'true' && 'true' || 'false' }}
           PUBLISH_EMERGENCY_STOP: ${{ vars.PUBLISH_EMERGENCY_STOP || 'true' }}
