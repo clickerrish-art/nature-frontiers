@@ -118,6 +118,7 @@ function lifecycleDb({ job, attempt = null } = {}) {
     prepare(sql) {
       let binds = [];
       const statement = {
+        sql,
         bind(...values) { binds = values; return statement; },
         async first() {
           if (sql.includes("durable_migrations")) {
