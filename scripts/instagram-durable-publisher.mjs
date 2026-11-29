@@ -92,14 +92,17 @@ export async function executeInstagramDurablePublication({
   try {
     result = await runCampaign({ onProviderError });
   } catch (error) {
+    let errorCode = "INSTAGRAM_EXECUTION_INTERRUPTED";
+    try { await onProviderError(error); }
+    catch { errorCode = "INSTAGRAM_CIRCUIT_PERSISTENCE_FAILED"; }
     try {
       await durableApi.recordPublicationAudit({
-        ...auditBase, eventType: "provider.ambiguous", errorCode: "INSTAGRAM_EXECUTION_INTERRUPTED"
+        ...auditBase, eventType: "provider.ambiguous", errorCode
       });
     } catch {}
     try {
       await durableApi.reconcilePublication({
-        attemptId, outcome: "ambiguous", errorCode: "INSTAGRAM_EXECUTION_INTERRUPTED"
+        attemptId, outcome: "ambiguous", errorCode
       });
     } catch {}
     throw new Error("Instagram publication outcome is ambiguous; the durable reservation is held for owner reconciliation and no retry was attempted.");
