@@ -117,7 +117,7 @@ const duplicateIdentityConfig = await worker.fetch(request("/api/content", "GET"
 assert.equal(duplicateIdentityConfig.status, 503);
 
 const mediaHash = "a".repeat(64);
-const caption = "A careful wildlife fact. Footage: Creator via Pexels.";
+const caption = "A careful wildlife fact. 🐊\r\n\tFootage: Creator via Pexels.  ";
 const captionHash = createHash("sha256").update(caption).digest("hex");
 const created = await call("/api/content", "POST", {
   id: "crocodile-reel-001", content_type: "reel", caption,
@@ -125,6 +125,24 @@ const created = await call("/api/content", "POST", {
 });
 assert.equal(created.status, 201);
 assert.equal((await created.json()).status, "draft");
+assert.equal(database.prepare("SELECT caption FROM content_items WHERE id = ?").get("crocodile-reel-001").caption, caption,
+  "caption bytes represented by the JSON string must survive D1 persistence unchanged");
+for (const [id, invalidCaption] of [["empty-caption-001", ""], ["blank-caption-001", " \t\r\n "]]) {
+  const invalid = await call("/api/content", "POST", {
+    id, content_type: "feed_post", caption: invalidCaption,
+    media_url: "https://cdn.example.org/invalid-caption.jpg", media_sha256: "d".repeat(64)
+  });
+  assert.equal(invalid.status, 400, "empty and whitespace-only captions must be rejected");
+}
+const longCaption = "L".repeat(9999) + "!";
+const longCaptionHash = createHash("sha256").update(longCaption, "utf8").digest("hex");
+const longCaptionCreated = await call("/api/content", "POST", {
+  id: "long-caption-001", content_type: "feed_post", caption: longCaption,
+  media_url: "https://cdn.example.org/long-caption.jpg", media_sha256: "e".repeat(64)
+});
+assert.equal(longCaptionCreated.status, 201);
+assert.equal(database.prepare("SELECT caption_sha256 FROM content_items WHERE id = ?").get("long-caption-001").caption_sha256, longCaptionHash,
+  "long captions must be hashed from their exact UTF-8 bytes");
 assert.equal(database.prepare("SELECT caption_sha256 FROM content_items WHERE id = ?").get("crocodile-reel-001").caption_sha256, captionHash,
   "draft creation must persist the exact caption hash used by later review and approval");
 const duplicateCreate = await call("/api/content", "POST", {
