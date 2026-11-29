@@ -7,7 +7,7 @@
 const ADAPTERS = Object.freeze({
   "facebook:feed_post": Object.freeze({
     adapterId: "meta-facebook-page-feed-worker-v1",
-    modulePath: "worker/publisher-media-handoff.js",
+    modulePath: "./publisher-media-handoff.js",
     prepareExport: "prepareWorkerPublisherAdapter",
     dispatchExport: "dispatchWorkerPublisherAdapter",
     runtime: "cloudflare-workers",
@@ -15,7 +15,7 @@ const ADAPTERS = Object.freeze({
   }),
   "facebook:reel": Object.freeze({
     adapterId: "meta-facebook-page-reel-worker-v1",
-    modulePath: "worker/publisher-media-handoff.js",
+    modulePath: "./publisher-media-handoff.js",
     prepareExport: "prepareWorkerPublisherAdapter",
     dispatchExport: "dispatchWorkerPublisherAdapter",
     runtime: "cloudflare-workers",
@@ -23,7 +23,7 @@ const ADAPTERS = Object.freeze({
   }),
   "instagram:feed_post": Object.freeze({
     adapterId: "meta-instagram-feed-image-worker-v1",
-    modulePath: "worker/publisher-media-handoff.js",
+    modulePath: "./publisher-media-handoff.js",
     prepareExport: "prepareWorkerPublisherAdapter",
     dispatchExport: "dispatchWorkerPublisherAdapter",
     runtime: "cloudflare-workers",
@@ -31,7 +31,7 @@ const ADAPTERS = Object.freeze({
   }),
   "instagram:reel": Object.freeze({
     adapterId: "meta-instagram-reel-worker-v1",
-    modulePath: "worker/publisher-media-handoff.js",
+    modulePath: "./publisher-media-handoff.js",
     prepareExport: "prepareWorkerPublisherAdapter",
     dispatchExport: "dispatchWorkerPublisherAdapter",
     runtime: "cloudflare-workers",
