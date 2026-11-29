@@ -171,6 +171,12 @@ try{
  const interruptedFailure=await call("/api/publisher/jobs/"+jobId+"/interrupt",{expectedHash:payloadSha256,leaseToken});assert.ok(interruptedFailure.status>=500,JSON.stringify(interruptedFailure.data));
  const unchangedAfterInterruptFailure=await call("/api/publisher/jobs/"+jobId,undefined,"GET");assert.equal(unchangedAfterInterruptFailure.data.job.status,"attempt_reserved");
  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_interrupt"]);
+  const failInterruptWorker="CREATE TRIGGER local_fail_interrupt_worker BEFORE UPDATE OF state ON worker_runs WHEN NEW.publisher_job_id="+literal(jobId)+" AND NEW.state='abandoned' BEGIN SELECT RAISE(ABORT,'injected local worker-run interruption failure'); END";
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failInterruptWorker]);
+  const interruptedWorkerFailure=await call("/api/publisher/jobs/"+jobId+"/interrupt",{expectedHash:payloadSha256,leaseToken});assert.ok(interruptedWorkerFailure.status>=500,JSON.stringify(interruptedWorkerFailure.data));
+  const interruptionRollbackProbe=runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","SELECT CASE WHEN (SELECT status FROM publisher_jobs WHERE id="+literal(jobId)+")='attempt_reserved' AND (SELECT state FROM publication_attempts WHERE publisher_job_id="+literal(jobId)+")='reserved' AND (SELECT state FROM worker_runs WHERE publisher_job_id="+literal(jobId)+")='started' THEN 'INTERRUPTION_BATCH_ROLLED_BACK' ELSE 'INTERRUPTION_BATCH_PARTIAL' END AS result"]);
+  assert.match(interruptionRollbackProbe,/INTERRUPTION_BATCH_ROLLED_BACK/);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_interrupt_worker"]);
   const interrupted=await call("/api/publisher/jobs/"+jobId+"/interrupt",{expectedHash:payloadSha256,leaseToken});assert.equal(interrupted.status,200,JSON.stringify(interrupted.data));
  const deniedRecovery=await call("/api/publisher/jobs/"+jobId+"/recover",{expectedHash:payloadSha256});assert.equal(deniedRecovery.status,409);
  const recovered=await call("/api/publisher/jobs/"+jobId+"/recover",{expectedHash:payloadSha256,confirmNoProviderDispatch:true});assert.equal(recovered.status,200,JSON.stringify(recovered.data));
@@ -222,6 +228,13 @@ try{
   const failedAttempt=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:ambiguousClaim.data.leaseToken});assert.ok(failedAttempt.status>=500,JSON.stringify(failedAttempt.data));
   const attemptRolledBack=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");assert.equal(attemptRolledBack.data.job.status,"leased");assert.equal(attemptRolledBack.data.job.active_attempt_id,null);assert.equal(attemptRolledBack.data.job.attempt_count,0);
   runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_attempt"]);
+  const failAttemptCommit="CREATE TRIGGER local_fail_attempt_commit BEFORE UPDATE OF status ON publisher_jobs WHEN NEW.id="+literal(ambiguousJobId)+" AND NEW.status='attempt_reserved' BEGIN SELECT RAISE(ABORT,'injected local attempt commit failure'); END";
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failAttemptCommit]);
+  const failedAttemptCommit=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:ambiguousClaim.data.leaseToken});assert.ok(failedAttemptCommit.status>=500,JSON.stringify(failedAttemptCommit.data));
+  const attemptCommitRolledBack=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");assert.equal(attemptCommitRolledBack.data.job.status,"leased");assert.equal(attemptCommitRolledBack.data.job.active_attempt_id,null);assert.equal(attemptCommitRolledBack.data.job.attempt_count,0);
+  const attemptCountProbe=runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","SELECT CASE WHEN COUNT(*)=0 THEN 'ATTEMPT_BATCH_ROLLED_BACK' ELSE 'ATTEMPT_BATCH_PARTIAL' END AS result FROM publication_attempts WHERE publisher_job_id="+literal(ambiguousJobId)]);
+  assert.match(attemptCountProbe,/ATTEMPT_BATCH_ROLLED_BACK/);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_attempt_commit"]);
   const ambiguousAttempt=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:ambiguousClaim.data.leaseToken});assert.equal(ambiguousAttempt.status,201,JSON.stringify(ambiguousAttempt.data));
   const ambiguousState=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");
   const ambiguousExpireSql="UPDATE publisher_jobs SET lease_expires_at="+literal(expiredAt)+",transition_seq=transition_seq+1,transition_type="+literal("test.lease.expired")+",transition_actor="+literal(OWNER)+",transition_details_json="+literal("{}")+",updated_at="+literal(expiredAt)+" WHERE id="+literal(ambiguousJobId)+" AND status="+literal("attempt_reserved")+" AND lease_generation="+ambiguousState.data.job.lease_generation+" AND lease_owner="+literal(OWNER);
