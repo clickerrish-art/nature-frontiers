@@ -161,8 +161,6 @@ jobs:
           NATURE_FRONTIERS_CONTENT_ID: ${{ vars.NATURE_FRONTIERS_CONTENT_ID }}
           PUBLISHER_DISPATCH_SECRET: ${{ secrets.PUBLISHER_DISPATCH_SECRET }}
           PUBLISHER_DISPATCH_ID: ${{ vars.PUBLISHER_DISPATCH_ID }}
-          PUBLISHER_OWNER_SECRET: ${{ secrets.PUBLISHER_OWNER_SECRET }}
-          PUBLISHER_OWNER_ID: ${{ vars.PUBLISHER_OWNER_ID }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
@@ -222,8 +220,6 @@ jobs:
           NATURE_FRONTIERS_CONTENT_ID: ${{ vars.NATURE_FRONTIERS_CONTENT_ID }}
           PUBLISHER_DISPATCH_SECRET: ${{ secrets.PUBLISHER_DISPATCH_SECRET }}
           PUBLISHER_DISPATCH_ID: ${{ vars.PUBLISHER_DISPATCH_ID }}
-          PUBLISHER_OWNER_SECRET: ${{ secrets.PUBLISHER_OWNER_SECRET }}
-          PUBLISHER_OWNER_ID: ${{ vars.PUBLISHER_OWNER_ID }}
           META_GRAPH_API_VERSION: ${{ vars.META_GRAPH_API_VERSION || 'v27.0' }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
