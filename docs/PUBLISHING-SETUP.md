@@ -16,6 +16,23 @@ Products in `data/products.json` remain `review-required`. Do not change a produ
 6. Test the platform API using a private/draft or otherwise non-public method where that platform supports it. Confirm account identity, media requirements, response handling, rate limits, and error handling.
 7. The Facebook and Instagram campaign adapters are implemented and gated in their respective workflows. Instagram's campaign-level approval, rights, media-integrity, durable-state, and recovery logic has mocked regression coverage. A real end-to-end publication remains unverified. Before any one-shot live run on either platform, verify the exact account, permissions, credentials, media URL and byte hash, content approval, and remote read-back path. Keep the emergency stop active by default; the publisher must fail closed whenever any prerequisite is missing or ambiguous.
 
+## Durable publisher Worker API authorization
+
+The source-controlled publisher Worker no longer accepts a shared `PUBLISHER_API_TOKEN`. Every API request must carry a short-lived HMAC-SHA256 JWT signed with the secret for exactly one role. Configure these bindings only through the Cloudflare Worker secret/variable interface after the owner has authorised that separate operational step; never put values in this repository, workflow logs, issues or chat.
+
+Required secret bindings (each secret must contain at least 32 characters of high-entropy key material):
+
+- `PUBLISHER_CREATOR_SECRET` and non-secret identity variable `PUBLISHER_CREATOR_ID`.
+- `PUBLISHER_REVIEWER_SECRET` and non-secret identity variable `PUBLISHER_REVIEWER_ID`.
+- `PUBLISHER_DISPATCH_SECRET` and non-secret identity variable `PUBLISHER_DISPATCH_ID`.
+- `PUBLISHER_OWNER_SECRET` and non-secret identity variable `PUBLISHER_OWNER_ID`.
+
+All four secrets and identities must be configured, and all four identities and secrets must be distinct. The Worker fails closed if a binding is missing or identities/secrets collide. JWT claims are `role`, `sub` (must equal the configured identity), `aud` (exactly `nature-frontiers-publisher-api`), `iat`, `exp`, and a UUID `jti`. Tokens must use `HS256`, be valid at request time, and have a lifetime no longer than 15 minutes. There is no token-issuing endpoint; trusted server-side clients must mint tokens without exposing signing secrets.
+
+Route permissions are fixed in source: creator creates drafts and submits them for review; reviewer records rights/provenance/review evidence and approves or rejects; publisher reserves a publication attempt; owner reconciles publication outcomes. All roles may read content state. The Worker derives audit and reviewer identities from the verified token subject, never from request-body identity fields. A reviewer identity must differ from the recorded creator identity. The publisher role only reserves durable state; it does not grant permission to call Meta or bypass dispatch controls.
+
+The previous shared `PUBLISHER_API_TOKEN` is not a fallback. No live credentials are required by CI. Do not enable publishing, disable dry-run, or deactivate the emergency stop as part of this engineering work.
+
 ## Expected GitHub Actions secret names
 
 ### Facebook Page
