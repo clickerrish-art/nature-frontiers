@@ -19,10 +19,13 @@ function run(args) {
   const result = spawnSync("npx", [...wrangler, ...args], {
     encoding: "utf8", timeout: 120000, env: { ...process.env, CI: "1" }
   });
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
   if (result.status !== 0) {
-    throw new Error("Wrangler local-D1 command failed: " + String(result.stderr || result.stdout).slice(-5000));
+    throw new Error("Wrangler local-D1 command failed: " + output.slice(-5000));
   }
-  return result.stdout || "";
+  // Wrangler CLI versions may write formatted command results to either stream.
+  // Keep both so migration-list verification sees the actual CLI response.
+  return output;
 }
 
 async function startWorker() {
@@ -70,7 +73,8 @@ try {
     "0005_exact_caption_publication_binding.sql",
     "0006_provider_audit_and_circuit_breaker.sql",
     "0007_instagram_provider_progress.sql"
-  ]) assert.ok(listed.includes(migration), "local D1 migration ledger missing " + migration);
+  ]) assert.ok(listed.includes(migration),
+    "local D1 migration ledger missing " + migration + "; Wrangler output: " + listed.slice(-5000));
 
   const health = await startWorker();
   assert.equal(health.service, "nature-frontiers-publisher");
