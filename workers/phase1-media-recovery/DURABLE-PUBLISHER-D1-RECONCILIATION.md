@@ -97,20 +97,21 @@ Added:
 - `publisher-lifecycle-local-d1.integration.mjs`: verifies the exact 19-file SHA-256 manifest, applies migrations with Wrangler `--local`, seeds synthetic fixtures, starts Wrangler local Worker, and exercises the real D1 binding.
 
 The local test sequence now covers:
-1. Exact 19-file fixture inventory and SHA-256 validation; fresh local migration apply and the 19-row migration health gate.
+1. Exact 19-file fixture inventory and SHA-256 validation; fresh local migration apply, a second no-op migration apply, and the 19-row migration health gate.
 2. Fail-closed safety controls, owner authentication, foreign-owner rejection, exact-payload hash mismatch, invalid worker ID, and idempotent job creation.
-3. Fail-closed media preparation when the private R2 binding is absent, plus confirmation that no dispatch route is exposed.
-4. Real D1 `batch()` rollback for three lifecycle transactions: lease claim + worker-run insert, attempt reservation, and interruption. Each injected second-step failure is followed by a database read proving the earlier writes did not partially persist.
-5. Concurrent claims: exactly one winner and one conflict for the same job.
-6. Wrong lease token rejection, release rejection while an attempt is reserved, successful owner-only lease release, stale-token rejection, cancellation and terminal-state protection.
-7. Attempt-limit enforcement, explicit no-provider-dispatch owner reconciliation, retry eligibility, and both lease-expiry recovery branches.
-8. Append-only event history, immutable publisher-job identity, immutable worker-run identity, immutable attempt history, and contiguous event sequence numbers.
-9. Worker restart against the same local D1 and persisted event-history read-back.
-10. Provider mutation disabled throughout; no R2 binding, cron, account ID, Meta credentials, or remote D1 config in the local Worker.
+3. Current-approval eligibility revalidation before job approval, lease claim, attempt reservation and media preparation. Revoked approval receipts block claims, media preparation and new job creation; revoked media-rights evidence blocks new job creation. The media handoff independently binds its read-only lookup to the exact receipt ID, content, platform, source revision hash, rights hash, and current non-revoked/non-expired receipt.
+4. Fail-closed media preparation when the private R2 binding is absent, plus confirmation that no dispatch route is exposed.
+5. Real D1 `batch()` rollback for three lifecycle transactions: lease claim + worker-run insert, attempt reservation, and interruption. Each injected later-statement failure is followed by a database read proving earlier writes did not partially persist.
+6. Concurrent claims: exactly one winner and one conflict for the same job.
+7. Wrong lease token rejection, release rejection while an attempt is reserved, successful owner-only lease release, stale-token rejection, cancellation and terminal-state protection.
+8. Attempt-limit enforcement, explicit no-provider-dispatch owner reconciliation, retry eligibility, and both lease-expiry recovery branches.
+9. Append-only event history, immutable publisher-job identity, immutable worker-run identity, immutable attempt history, and contiguous event sequence numbers.
+10. Worker restart against the same local D1 and persisted event-history read-back.
+11. Provider mutation disabled throughout; no R2 binding, cron, account ID, Meta credentials, or remote D1 config in the local Worker.
 
 The CI workflow invokes this script on PR #30 changes. It pins Wrangler `4.169.0` and uses `--local` for D1 migration apply, D1 execute and Worker dev. The harness does not use the private source branch's staging-bound `wrangler.toml` or its remote phase-2 smoke config. The local-only principal override is accepted only when `NF_PUBLISHER_LOCAL_D1_TESTS=true` is set in the local test configuration.
 
-**Expanded execution status:** PASS on exact PR head `062ed83c5cd3f6dadbad9065e591675ee64ce1b7`. GitHub Actions push run [46283373925](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46283373925) and PR validation runs [46283378224](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46283378224), [46283378212](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46283378524) completed successfully. The integration result reported 19 migrations and all hashes PASS; actual local D1 rollback PASS for claim, attempt reservation and interruption; concurrent claim one-winner/one-conflict; owner, hash, lease, release, cancellation and attempt-limit rejection checks PASS; event/worker/attempt audit immutability PASS; contiguous event sequence PASS; Worker restart persistence PASS; and `providerMutation=false`. The same CI job also completed the existing 32 Phase 1 tests and subsequent publishing-safety checks. It confirmed no publisher or Meta credentials were exposed. This is local SQLite/D1-emulator evidence only; it does not establish remote Cloudflare D1 parity or historical staging/production state.
+**Expanded execution status:** PASS on exact PR head `b36c7ce84a38bf0a084ae3d1580f6beb0f7e8fe3`. GitHub Actions push run [46284082369](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46284082369) and PR validation runs [46284086923](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46284086923), [46284086900](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46284086900), and [46284086954](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46284086954) completed successfully. The local D1 script verified all 19 migration hashes, repeated migration apply, three lifecycle-batch rollback cases, concurrent one-winner/one-conflict claims, owner/hash/lease/attempt/cancellation guards, revoked-approval and revoked-rights rejection, audit immutability, contiguous event sequence, both lease-expiry recovery branches, Worker restart persistence, and `providerMutation=false`. The same workflow passed all 33 Phase 1 tests. No publisher or Meta credentials were exposed. This is local SQLite/D1-emulator evidence only; it does not establish remote Cloudflare D1 parity or historical staging/production state.
 
 ## 5. Current gate
 
@@ -123,8 +124,8 @@ The CI workflow invokes this script on PR #30 changes. It pins Wrangler `4.169.0
 | Historical staging/production applied migration history | BLOCKED / NOT RECOVERABLE from available ledgers |
 | Local-only D1 config and Worker test entrypoint | IMPLEMENTED |
 | Local D1 integration script | IMPLEMENTED |
-| Actual local D1 migration apply and lifecycle execution | <strong>PASS</strong> — expanded failure suite on run 46283373925 and PR validations |
+| Actual local D1 migration apply and lifecycle execution | <strong>PASS</strong> — expanded suite on run 46284082369 and PR validations |
 | Real remote D1 parity | NOT_TESTED; not part of this gate |
 | Staging/production changes | NONE; NOT AUTHORIZED |
 
-**Next gate:** add coverage for approval/rights eligibility drift, migration failure/replay behavior, and additional interruption points in the lifecycle batches. Keep all tests local and synthetic. Do not touch remote resources.
+**Next gate:** extend local tests to expiry-time boundaries, content-revision supersession, migration failure atomicity, and the remaining lifecycle batch interruption points. Keep all tests local and synthetic. Do not touch remote resources.
