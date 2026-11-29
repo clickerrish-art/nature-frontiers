@@ -31,6 +31,14 @@ The test suite uses an in-memory R2/service-binding simulator and makes no Cloud
 The isolated Worker must retain its existing R2, service, D1, Media, and secret bindings. Enable Cloudflare Worker Observability logs for the isolated test Worker when uploading the reviewed source bundle. Do not attach a Cron schedule, modify staging/production resources, or enable provider publishing as part of this work.
 
 
+## Publisher lifecycle integration boundary
+
+The durable publisher lifecycle in `durable-publisher-lifecycle.js` is currently reachable only through the separate `publisher-lifecycle-rehearsal-entry.js` fetch entrypoint. The recovered deployed staging Worker entrypoint at `workers/nature-frontiers-staging-recovered/index.js` does not import this rehearsal entrypoint or the durable lifecycle module. Its `scheduling.js` API creates held slots and offers a dispatch preview; it does not implement a scheduled event handler or dispatch worker.
+
+Do not wire the rehearsal lifecycle into the recovered staging entrypoint as a shortcut. The lifecycle requires migrations 0016–0019, the pinned plan-only rehearsal target, and the newer approval, rights-evidence, job, lease, worker-run and event-history schema. The recovered staging schema snapshot and migration lineage are different and incomplete. Integration remains blocked until a separately reviewed schema/interface reconciliation and zero-cost deployment path exist.
+
+The isolated lifecycle entrypoint has a dedicated offline regression suite covering fetch-only exports, fail-closed health, missing/incorrect owner credentials, rejection of query-string credentials, and disabled planner/maintenance behavior without the exact plan-only gate. These tests do not call Cloudflare, D1, R2 or Meta.
+
 ## Deployed-version reconciliation status
 
 A previous read-only inspection of the isolated publisher deployment (version 21) found that its deployed bundle still contained a `scheduled()` handler, even though no Cron trigger was attached at that time. The source-controlled entrypoint in this directory does not contain that handler. **This source/deployment mismatch is not resolved in the live Worker**: no deployment or live invocation was performed because the zero-cost impact of Cloudflare operations has not been established. Treat the deployed version as NOT_RECONCILED until a separately authorized, cost-verified deployment can replace it. Do not attach a Cron trigger. The source-level regression test prevents the unsafe handler from being reintroduced into this branch.
