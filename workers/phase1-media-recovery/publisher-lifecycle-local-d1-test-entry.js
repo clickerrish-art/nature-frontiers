@@ -44,7 +44,7 @@ export default {
    let input;try{input=await request.json()}catch{return json({error:"Invalid JSON"},400)}
    if(!Array.isArray(input.fixtures)||input.fixtures.length!==4)return json({error:"Exactly four real media fixtures are required"},400);
    const allowed=new Map(baseFixtures.map(item=>[item.key,item.mimeType]));
-   const loaded=[];
+   const decoded=[];
    if(new Set(input.fixtures.map(item=>item?.key)).size!==4)return json({error:"Duplicate fixture keys are not allowed"},400);
    for(const fixture of input.fixtures){
     if(!fixture||!allowed.has(fixture.key)||allowed.get(fixture.key)!==fixture.mimeType||typeof fixture.base64!=="string"||fixture.base64.length>6*1024*1024||!/^[a-f0-9]{64}$/.test(fixture.sha256||""))return json({error:"Fixture key, MIME type, base64 or SHA-256 is invalid"},400);
@@ -52,9 +52,12 @@ export default {
     const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
     const actual=[...digest].map(value=>value.toString(16).padStart(2,"0")).join("");
     if(actual!==fixture.sha256)return json({error:"Fixture SHA-256 mismatch"},409);
-    fixtureObjects.set(fixture.key,bytes);
-    if(fixture.key==="private-media/local-publisher-fixtures/facebook-feed.png")fixtureObjects.set("private-media/local-publisher-fixtures/mismatched-hash.png",bytes);
-    loaded.push({key:fixture.key,mimeType:fixture.mimeType,byteLength:bytes.byteLength,sha256:actual});
+    decoded.push({key:fixture.key,mimeType:fixture.mimeType,bytes,byteLength:bytes.byteLength,sha256:actual});
+   }
+   const loaded=decoded.map(({key,mimeType,bytes,byteLength,sha256})=>({key,mimeType,byteLength,sha256}));
+   for(const fixture of decoded){
+    fixtureObjects.set(fixture.key,fixture.bytes);
+    if(fixture.key==="private-media/local-publisher-fixtures/facebook-feed.png")fixtureObjects.set("private-media/local-publisher-fixtures/mismatched-hash.png",fixture.bytes);
    }
    return json({loaded,providerMutation:false});
   }
