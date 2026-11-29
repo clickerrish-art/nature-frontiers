@@ -85,6 +85,24 @@ export async function runDurablePublisherMaintenance(env,nowIso=new Date().toISO
 }
 function safeJob(row){if(!row)return null;let payload={};try{payload=JSON.parse(row.payload_json||"{}")}catch{};return {...row,adapter:resolvePublisherAdapter({platform:row.platform,contentType:payload.contentType}),providerMutation:false,dispatchEnabled:false,lease_token_sha256:undefined}}
 async function requireHash(job,input){if(typeof input.expectedHash!=="string"||!HEX.test(input.expectedHash)||input.expectedHash!==job.payload_sha256)throw fail("Exact approved payload hash mismatch",409)}
+async function requireCurrentPublisherEligibility(db,job){
+ const row=await db.prepare("SELECT ar.id FROM approval_receipts ar "+
+  "JOIN content_items ci ON ci.id=ar.content_id "+
+  "JOIN content_revisions cr ON cr.content_id=ci.id AND cr.revision=(SELECT MAX(revision) FROM content_revisions WHERE content_id=ci.id) "+
+  "JOIN media_assets ma ON ma.media_sha256=ci.media_sha256 AND ma.validation_status='passed' "+
+  "JOIN media_rights_evidence mre ON mre.media_sha256=ma.media_sha256 AND mre.evidence_sha256=ar.rights_evidence_sha256 "+
+  "JOIN content_targets ct ON ct.content_id=ci.id AND ct.platform=ar.platform AND ct.status='approved' "+
+  "JOIN schedule_slots ss ON ss.id=? AND ss.content_id=ci.id AND ss.platform=ar.platform AND ss.state='held' "+
+  "WHERE ar.id=? AND ar.content_id=? AND ar.platform=? AND ar.decision='approved' AND ar.payload_sha256=? "+
+  "AND ar.rights_evidence_sha256=? AND ar.revoked_at IS NULL AND (ar.expires_at IS NULL OR ar.expires_at>CURRENT_TIMESTAMP) "+
+  "AND cr.payload_sha256=ar.payload_sha256 AND ci.status IN ('approved','scheduled') "+
+  "AND mre.rights_status IN ('owned','licensed','public_domain') AND mre.revoked_at IS NULL "+
+  "AND (mre.expires_at IS NULL OR mre.expires_at>CURRENT_TIMESTAMP) "+
+  "AND EXISTS(SELECT 1 FROM json_each(mre.permitted_platforms_json) WHERE value=ar.platform) "+
+  "AND EXISTS(SELECT 1 FROM json_each(mre.permitted_uses_json) WHERE value='social_media') LIMIT 1")
+  .bind(job.schedule_slot_id,job.approval_receipt_id,job.content_id,job.platform,job.source_payload_sha256,job.rights_evidence_sha256).first();
+ if(!row)throw fail("Current exact-hash approval, held schedule, validated media and active platform rights are required",409);
+}
 async function leaseAuth(job,actor,input,now){if(!["leased","attempt_reserved"].includes(job.status)||job.lease_owner!==actor||!job.lease_expires_at||job.lease_expires_at<=now||typeof input.leaseToken!=="string"||await publisherSha256(input.leaseToken)!==job.lease_token_sha256)throw fail("A current owner-bound lease is required",403)}
 function changes(result){return Array.isArray(result?.results)?result.results.length:Number(result?.meta?.changes||0)}
 async function updateEvent(db,id,actor,kind,details,now,fields,fieldBinds,where,whereBinds){
@@ -160,6 +178,7 @@ export async function handleDurablePublisherLifecycle(request,env,session){
   }
   if(method!=="POST"||!["approve","claim","release","reserve-attempt","interrupt","recover","cancel","prepare"].includes(action))return json({error:"Not found"},404);
   const input=await readBody(request),now=new Date().toISOString();await requireHash(job,input);
+  if(["approve","claim","reserve-attempt","prepare"].includes(action))await requireCurrentPublisherEligibility(db,job);
   if(action==="prepare"){
    if(job.status!=="approved")throw fail("Only an owner-approved publisher job can enter media preparation",409);
    const media=await loadApprovedPublisherMedia({db,bucket:env.MEDIA_BUCKET,job,mediaBinding:env.MEDIA});
