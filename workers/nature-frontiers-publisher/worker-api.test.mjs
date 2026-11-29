@@ -5,6 +5,7 @@ import { webcrypto, randomUUID, createHash } from "node:crypto";
 import worker from "./worker.js";
 
 const database = new DatabaseSync(":memory:");
+let ownerRecoveryReadBarrier = null;
 database.exec("PRAGMA foreign_keys = ON");
 database.exec(readFileSync(new URL("./migrations/0001_initial_schema.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0002_meta_webhook_events.sql", import.meta.url), "utf8"));
@@ -17,7 +18,16 @@ function d1Adapter(db) {
   function statement(sql, params = []) {
     return {
       bind(...values) { return statement(sql, values); },
-      async first() { return db.prepare(sql).get(...params) || null; },
+      async first() {
+        if (ownerRecoveryReadBarrier && sql === "SELECT * FROM publication_attempts WHERE id = ?" &&
+            params[0] === ownerRecoveryReadBarrier.attemptId) {
+          const barrier = ownerRecoveryReadBarrier;
+          barrier.reads += 1;
+          if (barrier.reads === 2) barrier.release();
+          await barrier.promise;
+        }
+        return db.prepare(sql).get(...params) || null;
+      },
       async all() { return { results: db.prepare(sql).all(...params) }; },
       async run() {
         const result = db.prepare(sql).run(...params);
@@ -388,10 +398,18 @@ assert.equal(igAmbiguous.status, 200);
 const igHeld = await call("/api/content/ig-crocodile-reel-001", "GET");
 assert.equal((await igHeld.json()).item.status, "held");
 const igRecoveryPath = "/api/publication-attempts/" + igReservationJson.reservation_id + "/reconcile";
+let releaseOwnerRecoveryReads;
+const ownerRecoveryReadsReady = new Promise((resolve) => { releaseOwnerRecoveryReads = resolve; });
+ownerRecoveryReadBarrier = {
+  attemptId: igReservationJson.reservation_id, reads: 0,
+  promise: ownerRecoveryReadsReady, release: releaseOwnerRecoveryReads
+};
 const [igOwnerOneRecovery, igOwnerTwoRecovery] = await Promise.all([
   call(igRecoveryPath, "POST", { outcome: "confirmed", platform_post_id: "instagram-media-123" }, "owner"),
   call(igRecoveryPath, "POST", { outcome: "confirmed", platform_post_id: "instagram-media-456" }, roleTokens.ownerRecovery)
 ]);
+assert.equal(ownerRecoveryReadBarrier.reads, 2, "both owners must observe the same ambiguous state before either can transition it");
+ownerRecoveryReadBarrier = null;
 assert.deepEqual([igOwnerOneRecovery.status, igOwnerTwoRecovery.status].sort((a, b) => a - b), [200, 409],
   "two distinct owner identities recovering one ambiguous attempt concurrently must yield one success and one conflict");
 const igRecoveryWinner = igOwnerOneRecovery.status === 200 ? 0 : 1;
