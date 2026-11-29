@@ -251,6 +251,12 @@ try{
   const ambiguousState=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");
   const ambiguousExpireSql="UPDATE publisher_jobs SET lease_expires_at="+literal(expiredAt)+",transition_seq=transition_seq+1,transition_type="+literal("test.lease.expired")+",transition_actor="+literal(OWNER)+",transition_details_json="+literal("{}")+",updated_at="+literal(expiredAt)+" WHERE id="+literal(ambiguousJobId)+" AND status="+literal("attempt_reserved")+" AND lease_generation="+ambiguousState.data.job.lease_generation+" AND lease_owner="+literal(OWNER);
   runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",ambiguousExpireSql]);
+  const failOwnerRecoveryWorker="CREATE TRIGGER local_fail_owner_recovery_worker BEFORE UPDATE OF state ON worker_runs WHEN NEW.publisher_job_id="+literal(ambiguousJobId)+" AND NEW.state='abandoned' BEGIN SELECT RAISE(ABORT,'injected local owner-recovery worker-run failure'); END";
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failOwnerRecoveryWorker]);
+  const failedOwnerRecovery=await call("/api/publisher/jobs/"+ambiguousJobId+"/recover",{expectedHash:ambiguousHash,confirmNoProviderDispatch:true});assert.ok(failedOwnerRecovery.status>=500,JSON.stringify(failedOwnerRecovery.data));
+  const ownerRecoveryRollback=runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","SELECT CASE WHEN (SELECT status FROM publisher_jobs WHERE id="+literal(ambiguousJobId)+")='attempt_reserved' AND (SELECT state FROM publication_attempts WHERE publisher_job_id="+literal(ambiguousJobId)+")='reserved' AND EXISTS(SELECT 1 FROM worker_runs WHERE publisher_job_id="+literal(ambiguousJobId)+" AND state='started') THEN 'OWNER_RECOVERY_BATCH_ROLLED_BACK' ELSE 'OWNER_RECOVERY_BATCH_PARTIAL' END AS result"]);
+  assert.match(ownerRecoveryRollback,/OWNER_RECOVERY_BATCH_ROLLED_BACK/);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_owner_recovery_worker"]);
   const failAmbiguousReaper="CREATE TRIGGER local_fail_ambiguous_reaper BEFORE UPDATE OF state ON worker_runs WHEN NEW.publisher_job_id="+literal(ambiguousJobId)+" AND NEW.state='abandoned' BEGIN SELECT RAISE(ABORT,'injected local ambiguous-reaper worker-run failure'); END";
   runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failAmbiguousReaper]);
   const failedAmbiguousMaintenance=await call("/api/publisher/maintenance",{});assert.ok(failedAmbiguousMaintenance.status>=500,JSON.stringify(failedAmbiguousMaintenance.data));
