@@ -53,6 +53,7 @@ export default {
     const actual=[...digest].map(value=>value.toString(16).padStart(2,"0")).join("");
     if(actual!==fixture.sha256)return json({error:"Fixture SHA-256 mismatch"},409);
     fixtureObjects.set(fixture.key,bytes);
+    if(fixture.key==="private-media/local-publisher-fixtures/facebook-feed.png")fixtureObjects.set("private-media/local-publisher-fixtures/mismatched-hash.png",bytes);
     loaded.push({key:fixture.key,mimeType:fixture.mimeType,byteLength:bytes.byteLength,sha256:actual});
    }
    return json({loaded,providerMutation:false});
