@@ -3,6 +3,7 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 import publisherRehearsal from "./publisher-lifecycle-rehearsal-entry.js";
 import { loadApprovedPublisherMedia, prepareWorkerPublisherAdapter, dispatchWorkerPublisherAdapter } from "./publisher-media-handoff.js";
+import { createTemporaryInstagramMediaUrl, handleInstagramMediaDelivery } from "./instagram-media-delivery.js";
 
 test("publisher media handoff rechecks the exact current approval receipt before reading R2", async () => {
   let sql = "";
@@ -357,4 +358,149 @@ test("durable publisher prepare route reads the exact in-memory private R2 objec
     else globalThis.createImageBitmap = previousDecoder;
     globalThis.fetch = previousFetch;
   }
+});
+
+
+const INSTAGRAM_MEDIA_BYTES = new Uint8Array(Buffer.from("synthetic-private-jpeg-fixture"));
+const INSTAGRAM_MEDIA_HASH = digest(INSTAGRAM_MEDIA_BYTES);
+const INSTAGRAM_JOB_ID = "55555555-5555-4555-8555-555555555555";
+const INSTAGRAM_APPROVAL_ID = "66666666-6666-4666-8666-666666666666";
+const INSTAGRAM_OWNER_SECRET = "local-only-instagram-media-signing-secret-32-bytes";
+
+function instagramDeliveryFixture({ approvalCurrent = true } = {}) {
+  const job = {
+    id: INSTAGRAM_JOB_ID,
+    platform: "instagram",
+    status: "approved",
+    plan_only: 1,
+    payload_sha256: "d".repeat(64),
+    source_payload_sha256: "b".repeat(64),
+    approval_receipt_id: INSTAGRAM_APPROVAL_ID,
+    rights_evidence_sha256: "c".repeat(64),
+    payload_json: JSON.stringify({ contentType: "feed_post", mediaSha256: INSTAGRAM_MEDIA_HASH })
+  };
+  const row = {
+    id: job.id,
+    platform: "instagram",
+    status: "approved",
+    plan_only: 1,
+    payload_sha256: job.payload_sha256,
+    source_payload_sha256: job.source_payload_sha256,
+    payload_json: job.payload_json,
+    approval_receipt_id: job.approval_receipt_id,
+    rights_evidence_sha256: job.rights_evidence_sha256,
+    content_type: "feed_post",
+    media_sha256: INSTAGRAM_MEDIA_HASH,
+    storage_provider: "r2",
+    object_key: "private-media/instagram/fixture.jpg",
+    mime_type: "image/jpeg",
+    byte_length: INSTAGRAM_MEDIA_BYTES.byteLength,
+    validation_status: "passed",
+    rights_status: "licensed",
+    evidence_sha256: job.rights_evidence_sha256,
+    permitted_platforms_json: JSON.stringify(["instagram"]),
+    permitted_uses_json: JSON.stringify(["social_media"]),
+    revoked_at: null,
+    expires_at: null
+  };
+  let query = "";
+  let bucketReads = 0;
+  const env = {
+    DB: {
+      prepare(sql) {
+        query = sql;
+        return {
+          bind() { return this; },
+          async first() { return approvalCurrent ? row : null; }
+        };
+      }
+    },
+    MEDIA_BUCKET: {
+      async get(key) {
+        bucketReads++;
+        assert.equal(key, row.object_key);
+        return {
+          size: INSTAGRAM_MEDIA_BYTES.byteLength,
+          async arrayBuffer() {
+            return INSTAGRAM_MEDIA_BYTES.buffer.slice(
+              INSTAGRAM_MEDIA_BYTES.byteOffset,
+              INSTAGRAM_MEDIA_BYTES.byteOffset + INSTAGRAM_MEDIA_BYTES.byteLength
+            );
+          }
+        };
+      }
+    },
+    MEDIA_DELIVERY_HMAC_SECRET: INSTAGRAM_OWNER_SECRET
+  };
+  return { job, row, env, get query() { return query; }, get bucketReads() { return bucketReads; } };
+}
+
+test("temporary Instagram media delivery rechecks the exact current approval receipt before returning bytes", async () => {
+  const fixture = instagramDeliveryFixture();
+  const media = {
+    verified: true,
+    platform: "instagram",
+    contentType: "feed_post",
+    mimeType: "image/jpeg",
+    sha256: INSTAGRAM_MEDIA_HASH,
+    objectKey: fixture.row.object_key,
+    rightsEvidenceSha256: fixture.job.rights_evidence_sha256,
+    decode: { decoded: true }
+  };
+  const signed = await createTemporaryInstagramMediaUrl({
+    job: fixture.job,
+    media,
+    origin: "https://media.naturefrontiers.example",
+    secret: INSTAGRAM_OWNER_SECRET,
+    allowedHosts: ["media.naturefrontiers.example"],
+    now: 1_800_000_000_000
+  });
+  const response = await handleInstagramMediaDelivery(
+    new Request(signed.url),
+    fixture.env,
+    1_800_000_000_000
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Content-Type"), "image/jpeg");
+  assert.equal(response.headers.get("X-NF-Media-SHA256"), INSTAGRAM_MEDIA_HASH);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), INSTAGRAM_MEDIA_BYTES);
+  assert.match(fixture.query, /JOIN approval_receipts ar/);
+  assert.match(fixture.query, /ar\.id=j\.approval_receipt_id/);
+  assert.match(fixture.query, /ar\.payload_sha256=j\.source_payload_sha256/);
+  assert.match(fixture.query, /ar\.rights_evidence_sha256=j\.rights_evidence_sha256/);
+  assert.match(fixture.query, /ar\.revoked_at IS NULL/);
+  assert.match(fixture.query, /ar\.expires_at IS NULL OR ar\.expires_at>CURRENT_TIMESTAMP/);
+  assert.equal(fixture.bucketReads, 1);
+});
+
+test("temporary Instagram media URL is rejected after its exact approval receipt is revoked or expired", async () => {
+  const fixture = instagramDeliveryFixture({ approvalCurrent: false });
+  const media = {
+    verified: true,
+    platform: "instagram",
+    contentType: "feed_post",
+    mimeType: "image/jpeg",
+    sha256: INSTAGRAM_MEDIA_HASH,
+    objectKey: fixture.row.object_key,
+    rightsEvidenceSha256: fixture.job.rights_evidence_sha256,
+    decode: { decoded: true }
+  };
+  const signed = await createTemporaryInstagramMediaUrl({
+    job: fixture.job,
+    media,
+    origin: "https://media.naturefrontiers.example",
+    secret: INSTAGRAM_OWNER_SECRET,
+    allowedHosts: ["media.naturefrontiers.example"],
+    now: 1_800_000_000_000
+  });
+  const response = await handleInstagramMediaDelivery(
+    new Request(signed.url),
+    fixture.env,
+    1_800_000_000_000
+  );
+
+  assert.equal(response.status, 404);
+  assert.match(fixture.query, /JOIN approval_receipts ar/);
+  assert.equal(fixture.bucketReads, 0, "revoked or expired approval must block R2 reads");
 });
