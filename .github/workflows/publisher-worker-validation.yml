@@ -82,6 +82,10 @@ jobs:
       - name: Ensure no live credentials are exposed to CI
         run: |
           test -z "${PUBLISHER_API_TOKEN:-}"
+          test -z "${PUBLISHER_CREATOR_SECRET:-}"
+          test -z "${PUBLISHER_REVIEWER_SECRET:-}"
+          test -z "${PUBLISHER_DISPATCH_SECRET:-}"
+          test -z "${PUBLISHER_OWNER_SECRET:-}"
           test -z "${META_PAGE_ACCESS_TOKEN:-}"
           test -z "${INSTAGRAM_ACCESS_TOKEN:-}"
           echo "No publisher or Meta credentials are exposed to this test job."
