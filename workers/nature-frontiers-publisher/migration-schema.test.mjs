@@ -88,6 +88,7 @@ rejectsSql("INSERT INTO approvals (id,content_id,reviewer,decision,content_sha25
 rejectsSql("INSERT INTO content_targets (content_id,platform,account_id) VALUES ('legacy-content-001','threads','account')");
 rejectsSql("INSERT INTO media_rights (media_sha256,rights_status) VALUES ('" + "c".repeat(64) + "','unknown')");
 rejectsSql("INSERT INTO publication_attempts (id,content_id,platform,idempotency_key,state) VALUES ('bad-attempt','legacy-content-001','facebook','bad-attempt-key','queued')");
+db.prepare("INSERT INTO media_rights (media_sha256,rights_status) VALUES (?, ?)").run("d".repeat(64), "licensed");
 rejectsSql("INSERT INTO media_evidence (media_sha256,media_origin,stock_footage_used,synthetic_visuals,ai_generated_video,provenance_review_passed,provenance_reviewer,provenance_reviewed_at) VALUES ('" + "d".repeat(64) + "','unknown',0,0,0,1,'r','2026-01-01')");
 rejectsSql("INSERT INTO review_evidence (content_id,content_sha256,human_review_confirmed,content_accuracy_confirmed,wildlife_welfare_confirmed,non_graphic_review_passed,media_integrity_review_passed,media_technical_review_passed,watermark_scan_passed,media_accessibility_confirmed,script_originality_confirmed,voiceover_originality_confirmed,reviewer,reviewed_at) VALUES ('legacy-content-001','" + "a".repeat(64) + "',2,1,1,1,1,1,1,1,1,1,'r','2026-01-01')");
 
