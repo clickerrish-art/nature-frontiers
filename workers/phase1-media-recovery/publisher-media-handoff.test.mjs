@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import publisherRehearsal from "./publisher-lifecycle-rehearsal-entry.js";
 import { loadApprovedPublisherMedia, prepareWorkerPublisherAdapter, dispatchWorkerPublisherAdapter } from "./publisher-media-handoff.js";
 import { createTemporaryInstagramMediaUrl, handleInstagramMediaDelivery } from "./instagram-media-delivery.js";
+import { publisherAdapterMatrix, resolvePublisherAdapter } from "./publisher-adapter-registry.js";
 
 test("publisher media handoff rechecks the exact current approval receipt before reading R2", async () => {
   let sql = "";
@@ -503,4 +504,27 @@ test("temporary Instagram media URL is rejected after its exact approval receipt
   assert.equal(response.status, 404);
   assert.match(fixture.query, /JOIN approval_receipts ar/);
   assert.equal(fixture.bucketReads, 0, "revoked or expired approval must block R2 reads");
+});
+
+
+test("durable publisher adapter registry exposes all four destination formats as prepare-only", () => {
+  const matrix = publisherAdapterMatrix();
+  assert.deepEqual(
+    matrix.map(adapter => adapter.platform + ":" + adapter.contentType).sort(),
+    ["facebook:feed_post", "facebook:reel", "instagram:feed_post", "instagram:reel"]
+  );
+  for (const adapter of matrix) {
+    assert.equal(adapter.status, "WORKER_NATIVE_PREPARE_ONLY");
+    assert.equal(adapter.runtime, "cloudflare-workers");
+    assert.equal(adapter.runtimeCompatible, true);
+    assert.equal(adapter.planOnly, true);
+    assert.equal(adapter.dispatchEnabled, false);
+    assert.equal(adapter.providerMutation, false);
+    assert.equal(adapter.prepareExport, "prepareWorkerPublisherAdapter");
+    assert.equal(adapter.dispatchExport, "dispatchWorkerPublisherAdapter");
+  }
+  assert.throws(
+    () => resolvePublisherAdapter({ platform: "instagram", contentType: "story" }),
+    /No approved publisher adapter/
+  );
 });
