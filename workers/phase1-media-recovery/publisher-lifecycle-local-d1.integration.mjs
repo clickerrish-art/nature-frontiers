@@ -153,6 +153,11 @@ try{
    const safeJobId=safeJob.id,safeHash=safeJob.payload_sha256,ambiguousJobId=ambiguousJob.id,ambiguousHash=ambiguousJob.payload_sha256;
    const safePlanned=await call("/api/publisher/jobs/"+safeJobId,undefined,"GET");assert.ok(safePlanned.data.events.some(x=>x.actor==="system:publisher-planner"&&x.actor_role==="system"));
   await call("/api/publisher/jobs/"+safeJobId+"/approve",{expectedHash:safeHash});
+  const failClaim="CREATE TRIGGER local_fail_worker_run BEFORE INSERT ON worker_runs WHEN NEW.publisher_job_id="+literal(safeJobId)+" BEGIN SELECT RAISE(ABORT,'injected local worker-run insert failure'); END";
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failClaim]);
+  const failedClaim=await call("/api/publisher/jobs/"+safeJobId+"/claim",{expectedHash:safeHash,workerId:"forced-worker-run-failure"});assert.ok(failedClaim.status>=500,JSON.stringify(failedClaim.data));
+  const claimRolledBack=await call("/api/publisher/jobs/"+safeJobId,undefined,"GET");assert.equal(claimRolledBack.data.job.status,"approved");assert.equal(claimRolledBack.data.job.lease_owner,null);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_worker_run"]);
   const competingClaims=await Promise.all([
    call("/api/publisher/jobs/"+safeJobId+"/claim",{expectedHash:safeHash,workerId:"lease-reaper-safe-a"}),
    call("/api/publisher/jobs/"+safeJobId+"/claim",{expectedHash:safeHash,workerId:"lease-reaper-safe-b"})
@@ -166,6 +171,12 @@ try{
   const safeMaintenance=await call("/api/publisher/maintenance",{});assert.equal(safeMaintenance.status,200,JSON.stringify(safeMaintenance.data));assert.equal(safeMaintenance.data.recovered,1);assert.equal(safeMaintenance.data.providerMutation,false);
   const safeAfter=await call("/api/publisher/jobs/"+safeJobId,undefined,"GET");assert.equal(safeAfter.data.job.status,"approved");assert.equal(safeAfter.data.job.lease_owner,null);
   assert.ok(safeAfter.data.events.some(x=>x.actor==="system:publisher-lease-reaper"&&x.actor_role==="system"));
+  const releaseClaim=await call("/api/publisher/jobs/"+safeJobId+"/claim",{expectedHash:safeHash,workerId:"release-lease-worker"});assert.equal(releaseClaim.status,200);
+  const releaseResult=await call("/api/publisher/jobs/"+safeJobId+"/release",{expectedHash:safeHash,leaseToken:releaseClaim.data.leaseToken});assert.equal(releaseResult.status,200,JSON.stringify(releaseResult.data));
+  assert.equal(releaseResult.data.job.status,"approved");assert.equal(releaseResult.data.job.lease_owner,null);
+  const staleRelease=await call("/api/publisher/jobs/"+safeJobId+"/release",{expectedHash:safeHash,leaseToken:releaseClaim.data.leaseToken});assert.equal(staleRelease.status,403);
+  const cancelled=await call("/api/publisher/jobs/"+safeJobId+"/cancel",{expectedHash:safeHash});assert.equal(cancelled.status,200,JSON.stringify(cancelled.data));assert.equal(cancelled.data.job.status,"cancelled");
+  const approveCancelled=await call("/api/publisher/jobs/"+safeJobId+"/approve",{expectedHash:safeHash});assert.equal(approveCancelled.status,409);
   await call("/api/publisher/jobs/"+ambiguousJobId+"/approve",{expectedHash:ambiguousHash});
   const ambiguousClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"lease-reaper-ambiguous"});assert.equal(ambiguousClaim.status,200,JSON.stringify(ambiguousClaim.data));
   const ambiguousAttempt=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:ambiguousClaim.data.leaseToken});assert.equal(ambiguousAttempt.status,201,JSON.stringify(ambiguousAttempt.data));
