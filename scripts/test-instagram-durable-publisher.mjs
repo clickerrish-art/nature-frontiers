@@ -7,7 +7,7 @@ const captionSha = "b".repeat(64);
 const campaign = { id: "ig-campaign-001", caption };
 const gate = { ok: true, caption_sha256: captionSha, media_sha256: [mediaSha] };
 
-function fixture({ replay = false, open = false, auditFails = false, contentOverride, runResult, runThrows = false } = {}) {
+function fixture({ replay = false, open = false, auditFails = false, contentOverride, runResult, runThrows = false, providerError } = {}) {
   const calls = [];
   const durableApi = {
     async getContent() {
@@ -70,8 +70,15 @@ const input = {
 }
 {
   const f = fixture({ auditFails: true });
-  await assert.rejects(() => executeInstagramDurablePublication({ ...input, ...f }), /audit unavailable/);
+  await assert.rejects(() => executeInstagramDurablePublication({ ...input, ...f }), /request audit failed/);
   assert.equal(f.calls.includes("provider-workflow"), false);
+}
+{
+  const f = fixture({ providerError: { status: 429, code: 4, metaMessage: "rate limit" }, runResult: { ok: false, code: "PUBLISH_OUTCOME_AMBIGUOUS" } });
+  await executeInstagramDurablePublication({
+    ...input, ...f, shouldOpenCircuit: ({ status, code }) => status === 429 || code === 4
+  });
+  assert.ok(f.calls.some((call) => call.startsWith("circuit-open:")));
 }
 {
   const f = fixture({ runThrows: true });
