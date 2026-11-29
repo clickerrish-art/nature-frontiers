@@ -179,6 +179,11 @@ try{
   const approveCancelled=await call("/api/publisher/jobs/"+safeJobId+"/approve",{expectedHash:safeHash});assert.equal(approveCancelled.status,409);
   await call("/api/publisher/jobs/"+ambiguousJobId+"/approve",{expectedHash:ambiguousHash});
   const ambiguousClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"lease-reaper-ambiguous"});assert.equal(ambiguousClaim.status,200,JSON.stringify(ambiguousClaim.data));
+  const failAttempt="CREATE TRIGGER local_fail_attempt BEFORE INSERT ON publication_attempts WHEN NEW.publisher_job_id="+literal(ambiguousJobId)+" BEGIN SELECT RAISE(ABORT,'injected local attempt insert failure'); END";
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failAttempt]);
+  const failedAttempt=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:ambiguousClaim.data.leaseToken});assert.ok(failedAttempt.status>=500,JSON.stringify(failedAttempt.data));
+  const attemptRolledBack=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");assert.equal(attemptRolledBack.data.job.status,"leased");assert.equal(attemptRolledBack.data.job.active_attempt_id,null);assert.equal(attemptRolledBack.data.job.attempt_count,0);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_attempt"]);
   const ambiguousAttempt=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:ambiguousClaim.data.leaseToken});assert.equal(ambiguousAttempt.status,201,JSON.stringify(ambiguousAttempt.data));
   const ambiguousState=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");
   const ambiguousExpireSql="UPDATE publisher_jobs SET lease_expires_at="+literal(expiredAt)+",transition_seq=transition_seq+1,transition_type="+literal("test.lease.expired")+",transition_actor="+literal(OWNER)+",transition_details_json="+literal("{}")+",updated_at="+literal(expiredAt)+" WHERE id="+literal(ambiguousJobId)+" AND status="+literal("attempt_reserved")+" AND lease_generation="+ambiguousState.data.job.lease_generation+" AND lease_owner="+literal(OWNER);
@@ -187,6 +192,9 @@ try{
   const ambiguousAfter=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");assert.equal(ambiguousAfter.data.job.status,"reconciliation_required");
   assert.ok(ambiguousAfter.data.events.some(x=>x.actor==="system:publisher-lease-reaper"&&x.actor_role==="system"));
   const ownerRecovery=await call("/api/publisher/jobs/"+ambiguousJobId+"/recover",{expectedHash:ambiguousHash,confirmNoProviderDispatch:true});assert.equal(ownerRecovery.status,200,JSON.stringify(ownerRecovery.data));assert.equal(ownerRecovery.data.job.status,"retry_wait");assert.equal(ownerRecovery.data.providerMutation,false);
+  const retryClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"max-attempts-worker"});assert.equal(retryClaim.status,200,JSON.stringify(retryClaim.data));
+  const maxAttemptRejected=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:retryClaim.data.leaseToken});assert.equal(maxAttemptRejected.status,409);
+  const retryRelease=await call("/api/publisher/jobs/"+ambiguousJobId+"/release",{expectedHash:ambiguousHash,leaseToken:retryClaim.data.leaseToken});assert.equal(retryRelease.status,200,JSON.stringify(retryRelease.data));
 const isolated=await call("/api/system/status",undefined,"GET");assert.equal(isolated.status,404);
  await stopWorker();
  const restartedHealth=await startWorker();
