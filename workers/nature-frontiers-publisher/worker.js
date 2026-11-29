@@ -675,16 +675,21 @@ async function handlePublisherApi(request, env) {
         return json({ ok: false, error: "target_account_identity_not_verified" }, 409);
       }
       const existingKey = await apiFirst(env, "SELECT * FROM publication_attempts WHERE idempotency_key = ?", [idempotencyKey]);
-      if (existingKey) {
-        if (existingKey.content_id === contentId && existingKey.platform === platform &&
-            existingKey.account_id === accountId && existingKey.media_sha256 === body.media_sha256.toLowerCase() &&
-            existingKey.caption_sha256 === body.caption_sha256.toLowerCase()) {
-          return json({ ok: true, reservation_id: existingKey.id, state: existingKey.state, provider_phase: existingKey.provider_phase, provider_container_id: existingKey.provider_container_id, started_at: existingKey.started_at, idempotent_replay: true });
-        }
+      if (existingKey && (existingKey.content_id !== contentId || existingKey.platform !== platform ||
+          existingKey.account_id !== accountId || existingKey.media_sha256 !== body.media_sha256.toLowerCase() ||
+          existingKey.caption_sha256 !== body.caption_sha256.toLowerCase())) {
         return json({ ok: false, error: "idempotency_key_conflict" }, 409);
       }
+      // A terminal/ambiguous replay is informational and cannot authorize a new provider call.
+      // A still-reserved attempt may resume provider work, so revalidate all mutable evidence
+      // before returning it to the publisher. In particular, rights may expire after an
+      // Instagram container has been durably checkpointed.
+      if (existingKey && existingKey.state !== "reserved") {
+        return json({ ok: true, reservation_id: existingKey.id, state: existingKey.state, provider_phase: existingKey.provider_phase, provider_container_id: existingKey.provider_container_id, started_at: existingKey.started_at, idempotent_replay: true });
+      }
       const item = await apiFirst(env, "SELECT * FROM content_items WHERE id = ?", [contentId]);
-      if (!item || item.status !== "approved" || item.media_sha256 !== body.media_sha256.toLowerCase() ||
+      const permittedStatus = item?.status === "approved" || (existingKey && item?.status === "publishing");
+      if (!item || !permittedStatus || item.media_sha256 !== body.media_sha256.toLowerCase() ||
           item.caption_sha256 !== body.caption_sha256.toLowerCase()) {
         return json({ ok: false, error: "approved_content_or_exact_media_hash_required" }, 409);
       }
