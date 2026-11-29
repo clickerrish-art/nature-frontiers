@@ -35,7 +35,7 @@ export async function runInstagramCampaign({
   let state = await stateStore.read();
   const reservations = state.reservations ?? {};
   let reservation = reservations[id];
-  if (reservation && reservation.fingerprint !== fp) return fail("RESERVATION_FINGERPRINT_MISMATCH", "Campaign content changed after reservation; manual review is required.");
+  if (reservation?.fingerprint && reservation.fingerprint !== fp) return fail("RESERVATION_FINGERPRINT_MISMATCH", "Campaign content changed after reservation; manual review is required.");
   if (reservation?.status === "published") return { ok: true, status: "already_published", mediaId: reservation.media_id, permalink: reservation.permalink };
   if (reservation?.status === "publishing" || reservation?.status === "unknown") {
     const recent = await api.listRecentMedia(100);
@@ -65,7 +65,7 @@ export async function runInstagramCampaign({
 
   if (!reservation) {
     const quota = await api.getPublishingLimit();
-    if (quota.quotaUsage >= quota.quotaTotal) return fail("PUBLISHING_QUOTA_REACHED", "Meta reported publishing quota reached.");
+    if (quota.quotaUsage >= quota.quotaTotal) return { ...fail("PUBLISHING_QUOTA_REACHED", "Meta reported publishing quota reached."), retryable: true };
     const hosted = await mediaHost.resolveAndVerify(campaign.media_assets[0]);
     if (hosted.contentLength !== campaign.media_assets[0].technical_check.file_size) return fail("MEDIA_SIZE_MISMATCH", "Hosted media byte count differs from the technical preflight manifest.");
     reservation = {
@@ -83,6 +83,9 @@ export async function runInstagramCampaign({
     if (hostedAgain.url !== reservation.media_url || hostedAgain.sha256 !== campaign.media_assets[0].sha256.toLowerCase() || hostedAgain.contentLength !== reservation.media_file_size) {
       return fail("HOSTED_MEDIA_CHANGED", "Public media bytes or URL changed after reservation; no container or post was created.");
     }
+    reservation = { ...reservation, status: "container_creating" };
+    await stateStore.write({ ...state, reservations: { ...reservations, [id]: reservation } });
+    state = await stateStore.read();
     let created;
     try {
       created = await api.createContainer({
@@ -110,9 +113,9 @@ export async function runInstagramCampaign({
   }
 
   const container = await api.getContainerStatus(reservation.container_id);
-  if (container.statusCode !== "FINISHED") return fail("CONTAINER_NOT_READY", `Meta container status is ${container.statusCode}; publication is blocked.`);
+  if (container.statusCode !== "FINISHED") return { ...fail("CONTAINER_NOT_READY", `Meta container status is ${container.statusCode}; publication is blocked.`), retryable: true };
   const finalQuota = await api.getPublishingLimit();
-  if (finalQuota.quotaUsage >= finalQuota.quotaTotal) return fail("PUBLISHING_QUOTA_REACHED", "Meta reported publishing quota reached immediately before publication.");
+  if (finalQuota.quotaUsage >= finalQuota.quotaTotal) return { ...fail("PUBLISHING_QUOTA_REACHED", "Meta reported publishing quota reached immediately before publication."), retryable: true };
   reservation = { ...reservation, status: "publishing", publish_attempted_at: now.toISOString() };
   await stateStore.write({ ...state, reservations: { ...state.reservations, [id]: reservation } });
   state = await stateStore.read();

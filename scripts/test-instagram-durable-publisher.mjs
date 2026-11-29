@@ -22,8 +22,9 @@ function fixture({ replay = false, open = false, auditFails = false, contentOver
       calls.push("reserve");
       assert.equal(args.platform, "instagram");
       assert.equal(args.accountId, "17841413164146618");
-      return { reservation_id: "attempt-ig-001", state: "reserved", ...(replay ? { idempotent_replay: true } : {}) };
+      return { reservation_id: "attempt-ig-001", state: "reserved", provider_phase: replay ? "container_creating" : "reserved", ...(replay ? { idempotent_replay: true } : {}) };
     },
+    async updatePublicationProgress(event) { calls.push("progress:" + event.expectedPhase + "->" + event.phase); return { ok: true }; },
     async recordPublicationAudit(event) {
       calls.push("audit:" + event.eventType);
       if (auditFails) throw new Error("audit unavailable");
@@ -35,7 +36,9 @@ function fixture({ replay = false, open = false, auditFails = false, contentOver
     },
     async openCircuitBreaker(event) { calls.push("circuit-open:" + event.reason); return { open: true }; }
   };
-  const runCampaign = async ({ onProviderError } = {}) => {
+  const runCampaign = async ({ onProviderError, reservation, updateProgress } = {}) => {
+    assert.equal(reservation.reservation_id, "attempt-ig-001");
+    assert.equal(typeof updateProgress, "function");
     calls.push("provider-workflow");
     if (providerError) await onProviderError?.(providerError);
     if (runThrows) throw new Error("provider timeout");

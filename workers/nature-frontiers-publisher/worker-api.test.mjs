@@ -13,6 +13,7 @@ database.exec(readFileSync(new URL("./migrations/0003_media_evidence.sql", impor
 database.exec(readFileSync(new URL("./migrations/0004_review_evidence.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0005_exact_caption_publication_binding.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0006_provider_audit_and_circuit_breaker.sql", import.meta.url), "utf8"));
+database.exec(readFileSync(new URL("./migrations/0007_instagram_provider_progress.sql", import.meta.url), "utf8"));
 
 function d1Adapter(db) {
   function statement(sql, params = []) {
@@ -383,12 +384,48 @@ const igReservationJson = await igWinnerResponse.json();
 assert.equal(igReservationJson.state, "reserved");
 const igReplay = await call("/api/publication-reservations", "POST", igWinnerBody, "publisher");
 assert.equal(igReplay.status, 200);
-assert.equal((await igReplay.json()).reservation_id, igReservationJson.reservation_id);
+const igReplayJson = await igReplay.json();
+assert.equal(igReplayJson.reservation_id, igReservationJson.reservation_id);
+assert.equal(igReplayJson.provider_phase, "reserved");
+assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "reserved", phase: "container_creating"
+}, "reviewer")).status, 403);
+assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "reserved", phase: "publishing"
+}, "publisher")).status, 400);
+const igCreating = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "reserved", phase: "container_creating"
+}, "publisher");
+assert.equal(igCreating.status, 200);
+const igCreatingReplay = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "reserved", phase: "container_creating"
+}, "publisher");
+assert.equal(igCreatingReplay.status, 200);
+assert.equal((await igCreatingReplay.json()).idempotent_replay, true);
+assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_creating", phase: "container_created"
+}, "publisher")).status, 400);
+const igContainerCreated = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_creating", phase: "container_created", provider_container_id: "ig-container-123"
+}, "publisher");
+assert.equal(igContainerCreated.status, 200);
+assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_creating", phase: "container_created", provider_container_id: "different-container"
+}, "publisher")).status, 409);
+const igPublishing = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_created", phase: "publishing"
+}, "publisher");
+assert.equal(igPublishing.status, 200);
+const igPublishingReplay = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_created", phase: "publishing"
+}, "publisher");
+assert.equal(igPublishingReplay.status, 200);
 const igState = await call("/api/content/ig-crocodile-reel-001", "GET");
 const igStateJson = await igState.json();
 assert.equal(igStateJson.targets[0].platform, "instagram");
 assert.equal(igStateJson.targets[0].account_id, "17841413164146618");
 assert.equal(igStateJson.attempts[0].platform, "instagram");
+assert.equal(igStateJson.attempts[0].provider_phase, "publishing");
 const igAmbiguous = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/reconcile", "POST", {
   outcome: "ambiguous", error_code: "INSTAGRAM_REMOTE_TIMEOUT"
 }, "publisher");

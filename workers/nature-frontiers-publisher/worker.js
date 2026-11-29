@@ -234,6 +234,7 @@ function requiredApiRoles(parts, method) {
   if (parts.length === 3 && parts[1] === "meta" && parts[2] === "circuit-breaker" && method === "GET") return ["publisher", "owner"];
   if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "open" && method === "POST") return ["publisher"];
   if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "reset" && method === "POST") return ["owner"];
+  if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "progress" && method === "POST") return ["publisher"];
   if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "reconcile" && method === "POST") return ["publisher", "owner"];
   return [];
 }
@@ -360,7 +361,7 @@ async function handlePublisherApi(request, env) {
         apiFirst(env, "SELECT * FROM review_evidence WHERE content_id = ? AND content_sha256 = ?", [item.id, item.media_sha256]),
         apiAll(env, "SELECT id, reviewer, decision, content_sha256, created_at FROM approvals WHERE content_id = ? ORDER BY created_at DESC", [item.id]),
         apiAll(env, "SELECT platform, account_id, platform_media_id, published_at, status FROM content_targets WHERE content_id = ?", [item.id]),
-        apiAll(env, "SELECT id, platform, idempotency_key, state, platform_post_id, started_at, finished_at, error_code FROM publication_attempts WHERE content_id = ? ORDER BY started_at DESC", [item.id])
+        apiAll(env, "SELECT id, platform, account_id, idempotency_key, state, caption_sha256, media_sha256, provider_phase, platform_post_id, started_at, finished_at, error_code FROM publication_attempts WHERE content_id = ? ORDER BY started_at DESC", [item.id])
       ]);
       return json({ ok: true, item, rights, evidence, review_evidence: reviewEvidence, approvals, targets, attempts });
     }
@@ -626,7 +627,7 @@ async function handlePublisherApi(request, env) {
         if (existingKey.content_id === contentId && existingKey.platform === platform &&
             existingKey.account_id === accountId && existingKey.media_sha256 === body.media_sha256.toLowerCase() &&
             existingKey.caption_sha256 === body.caption_sha256.toLowerCase()) {
-          return json({ ok: true, reservation_id: existingKey.id, state: existingKey.state, idempotent_replay: true });
+          return json({ ok: true, reservation_id: existingKey.id, state: existingKey.state, provider_phase: existingKey.provider_phase, provider_container_id: existingKey.provider_container_id, started_at: existingKey.started_at, idempotent_replay: true });
         }
         return json({ ok: false, error: "idempotency_key_conflict" }, 409);
       }
@@ -649,7 +650,7 @@ async function handlePublisherApi(request, env) {
 
       const reservationId = crypto.randomUUID();
       const results = await apiBatch(env, [
-        apiStatement(env, "INSERT INTO publication_attempts (id, content_id, platform, idempotency_key, state, started_at, caption_sha256, media_sha256, account_id) SELECT ?, ?, ?, ?, 'reserved', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM content_items c WHERE c.id = ? AND c.status = 'approved' AND c.media_sha256 = ? AND c.caption_sha256 = ? AND EXISTS (SELECT 1 FROM approvals a WHERE a.content_id = c.id AND a.decision = 'approved' AND a.content_sha256 = c.media_sha256 AND a.caption_sha256 = c.caption_sha256 AND a.rowid = (SELECT a2.rowid FROM approvals a2 WHERE a2.content_id = c.id ORDER BY a2.created_at DESC, a2.rowid DESC LIMIT 1)) AND EXISTS (SELECT 1 FROM media_evidence e WHERE e.media_sha256 = c.media_sha256) AND EXISTS (SELECT 1 FROM review_evidence re WHERE re.content_id = c.id AND re.content_sha256 = c.media_sha256 AND re.caption_sha256 = c.caption_sha256 AND re.human_review_confirmed = 1 AND re.content_accuracy_confirmed = 1 AND re.wildlife_welfare_confirmed = 1 AND re.non_graphic_review_passed = 1 AND re.media_integrity_review_passed = 1 AND re.media_technical_review_passed = 1 AND re.watermark_scan_passed = 1 AND re.media_accessibility_confirmed = 1 AND re.script_originality_confirmed = 1 AND re.voiceover_originality_confirmed = 1) AND EXISTS (SELECT 1 FROM media_rights r WHERE r.media_sha256 = c.media_sha256 AND r.rights_status IN ('licensed','owned','public_domain') AND r.verified_by IS NOT NULL AND r.verified_at IS NOT NULL AND (r.expires_at IS NULL OR r.expires_at > ?))) AND NOT EXISTS (SELECT 1 FROM publication_attempts p WHERE p.content_id = ? AND p.platform = ? AND p.state IN ('reserved','confirmed','ambiguous'))",
+        apiStatement(env, "INSERT INTO publication_attempts (id, content_id, platform, idempotency_key, state, started_at, caption_sha256, media_sha256, account_id, provider_phase) SELECT ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, 'reserved' WHERE EXISTS (SELECT 1 FROM content_items c WHERE c.id = ? AND c.status = 'approved' AND c.media_sha256 = ? AND c.caption_sha256 = ? AND EXISTS (SELECT 1 FROM approvals a WHERE a.content_id = c.id AND a.decision = 'approved' AND a.content_sha256 = c.media_sha256 AND a.caption_sha256 = c.caption_sha256 AND a.rowid = (SELECT a2.rowid FROM approvals a2 WHERE a2.content_id = c.id ORDER BY a2.created_at DESC, a2.rowid DESC LIMIT 1)) AND EXISTS (SELECT 1 FROM media_evidence e WHERE e.media_sha256 = c.media_sha256) AND EXISTS (SELECT 1 FROM review_evidence re WHERE re.content_id = c.id AND re.content_sha256 = c.media_sha256 AND re.caption_sha256 = c.caption_sha256 AND re.human_review_confirmed = 1 AND re.content_accuracy_confirmed = 1 AND re.wildlife_welfare_confirmed = 1 AND re.non_graphic_review_passed = 1 AND re.media_integrity_review_passed = 1 AND re.media_technical_review_passed = 1 AND re.watermark_scan_passed = 1 AND re.media_accessibility_confirmed = 1 AND re.script_originality_confirmed = 1 AND re.voiceover_originality_confirmed = 1) AND EXISTS (SELECT 1 FROM media_rights r WHERE r.media_sha256 = c.media_sha256 AND r.rights_status IN ('licensed','owned','public_domain') AND r.verified_by IS NOT NULL AND r.verified_at IS NOT NULL AND (r.expires_at IS NULL OR r.expires_at > ?))) AND NOT EXISTS (SELECT 1 FROM publication_attempts p WHERE p.content_id = ? AND p.platform = ? AND p.state IN ('reserved','confirmed','ambiguous'))",
           [reservationId, contentId, platform, idempotencyKey, timestamp, body.caption_sha256.toLowerCase(), body.media_sha256.toLowerCase(), accountId, contentId, body.media_sha256.toLowerCase(), body.caption_sha256.toLowerCase(), timestamp, contentId, platform]),
         apiStatement(env, "INSERT INTO content_targets (content_id, platform, account_id, status) SELECT ?, ?, ?, 'publishing' WHERE EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = 'reserved') ON CONFLICT(content_id, platform) DO UPDATE SET account_id = excluded.account_id, status = 'publishing'",
           [contentId, platform, accountId, reservationId]),
@@ -662,6 +663,34 @@ async function handlePublisherApi(request, env) {
         return json({ ok: false, error: "reservation_state_or_concurrency_conflict" }, 409);
       }
       return json({ ok: true, reservation_id: reservationId, state: "reserved", platform, content_id: contentId }, 201);
+    }
+
+    if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "progress" && method === "POST") {
+      const attemptId = parts[2], expectedPhase = body.expected_phase, phase = body.phase;
+      const containerId = body.provider_container_id == null ? null : String(body.provider_container_id);
+      const valid =
+        (expectedPhase === "reserved" && phase === "container_creating" && containerId === null) ||
+        (expectedPhase === "container_creating" && phase === "container_created" && typeof containerId === "string" && /^[A-Za-z0-9_.:-]{1,256}$/.test(containerId)) ||
+        (expectedPhase === "container_created" && phase === "publishing" && containerId === null);
+      if (!API_ID.test(attemptId) || !valid) return json({ ok: false, error: "invalid_publication_progress_transition" }, 400);
+      const attempt = await apiFirst(env, "SELECT id,content_id,platform,state,provider_phase,provider_container_id FROM publication_attempts WHERE id = ?", [attemptId]);
+      if (!attempt) return json({ ok: false, error: "publication_attempt_not_found" }, 404);
+      if (attempt.platform !== "instagram") return json({ ok: false, error: "provider_progress_only_supported_for_instagram" }, 409);
+      if (attempt.state !== "reserved") return json({ ok: false, error: "owner_reconciliation_required" }, 409);
+      if (attempt.provider_phase === phase) {
+        if (phase === "container_created" && attempt.provider_container_id !== containerId) return json({ ok: false, error: "provider_container_id_conflict" }, 409);
+        return json({ ok: true, reservation_id: attemptId, provider_phase: phase, idempotent_replay: true });
+      }
+      if (attempt.provider_phase !== expectedPhase) return json({ ok: false, error: "publication_progress_state_conflict" }, 409);
+      const results = await apiBatch(env, [
+        apiStatement(env, "UPDATE publication_attempts SET provider_phase = ?, provider_container_id = COALESCE(?, provider_container_id) WHERE id = ? AND platform = 'instagram' AND state = 'reserved' AND provider_phase = ? AND (? IS NULL OR provider_container_id IS NULL OR provider_container_id = ?)",
+          [phase, containerId, attemptId, expectedPhase, containerId, containerId]),
+        apiStatement(env, "INSERT INTO audit_events (id,event_type,content_id,actor,details_json,created_at) SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1",
+          [crypto.randomUUID(), "publication.progress." + phase, attempt.content_id, principal.actor,
+            JSON.stringify({ reservation_id: attemptId, provider_phase: phase, provider_container_id: containerId }), timestamp])
+      ]);
+      if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1) return json({ ok: false, error: "publication_progress_state_conflict" }, 409);
+      return json({ ok: true, reservation_id: attemptId, provider_phase: phase, provider_container_id: containerId });
     }
 
     if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "reconcile" && method === "POST") {

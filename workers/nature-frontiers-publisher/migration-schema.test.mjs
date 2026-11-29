@@ -9,7 +9,8 @@ const migrationFiles = [
   "0003_media_evidence.sql",
   "0004_review_evidence.sql",
   "0005_exact_caption_publication_binding.sql",
-  "0006_provider_audit_and_circuit_breaker.sql"
+  "0006_provider_audit_and_circuit_breaker.sql",
+  "0007_instagram_provider_progress.sql"
 ];
 const readMigration = (name) => readFileSync(new URL(name, migrationDir), "utf8");
 const db = new DatabaseSync(":memory:");
@@ -42,6 +43,9 @@ db.prepare(`INSERT INTO approvals
   );
 db.exec(readMigration(migrationFiles[4]));
 db.exec(readMigration(migrationFiles[5]));
+db.prepare(`INSERT INTO publication_attempts (id,content_id,platform,idempotency_key,state,caption_sha256,media_sha256,account_id)
+  VALUES (?,?,?,?,?,?,?,?)`).run("legacy-attempt-001","legacy-content-001","instagram","legacy-attempt-key","reserved","b".repeat(64),"a".repeat(64),"17841413164146618");
+db.exec(readMigration(migrationFiles[6]));
 
 const requiredTables = [
   "content_items", "approvals", "audit_events", "content_targets",
@@ -57,7 +61,7 @@ const expectedColumns = {
   content_items: ["caption_sha256"],
   approvals: ["caption_sha256"],
   review_evidence: ["caption_sha256"],
-  publication_attempts: ["caption_sha256", "media_sha256", "account_id"]
+  publication_attempts: ["caption_sha256", "media_sha256", "account_id", "provider_phase", "provider_container_id"]
 };
 for (const [table, expected] of Object.entries(expectedColumns)) {
   const actual = columns(table);
@@ -67,6 +71,9 @@ assert.equal(db.prepare("SELECT caption_sha256 FROM content_items WHERE id=?").g
   "legacy content remains present but unbound and therefore cannot be treated as newly reviewed");
 assert.equal(db.prepare("SELECT caption_sha256 FROM approvals WHERE id=?").get("legacy-approval-001").caption_sha256, null,
   "legacy approvals remain present but cannot satisfy exact-caption approval");
+assert.equal(db.prepare("SELECT provider_phase FROM publication_attempts WHERE id=?").get("legacy-attempt-001").provider_phase, "legacy_unknown",
+  "legacy attempts must not be resumed without trustworthy provider progress");
+assert.equal(db.prepare("SELECT provider_container_id FROM publication_attempts WHERE id=?").get("legacy-attempt-001").provider_container_id, null);
 
 const expectedIndexes = {
   content_items: ["idx_content_schedule"],
@@ -94,6 +101,9 @@ rejectsSql("INSERT INTO approvals (id,content_id,reviewer,decision,content_sha25
 rejectsSql("INSERT INTO content_targets (content_id,platform,account_id) VALUES ('legacy-content-001','threads','account')");
 rejectsSql("INSERT INTO media_rights (media_sha256,rights_status) VALUES ('" + "c".repeat(64) + "','unknown')");
 rejectsSql("INSERT INTO publication_attempts (id,content_id,platform,idempotency_key,state) VALUES ('bad-attempt','legacy-content-001','facebook','bad-attempt-key','queued')");
+rejectsSql("INSERT INTO publication_attempts (id,content_id,platform,idempotency_key,state,provider_phase) VALUES ('bad-phase','legacy-content-001','instagram','bad-phase-key','reserved','provider_called')");
+db.prepare("INSERT INTO publication_attempts (id,content_id,platform,idempotency_key,state,provider_phase) VALUES (?,?,?,?,?,?)")
+  .run("new-attempt-001","legacy-content-001","instagram","new-attempt-key","reserved","reserved");
 db.prepare("INSERT INTO media_rights (media_sha256,rights_status) VALUES (?, ?)").run("d".repeat(64), "licensed");
 rejectsSql("INSERT INTO media_evidence (media_sha256,media_origin,stock_footage_used,synthetic_visuals,ai_generated_video,provenance_review_passed,provenance_reviewer,provenance_reviewed_at) VALUES ('" + "d".repeat(64) + "','unknown',0,0,0,1,'r','2026-01-01')");
 rejectsSql("INSERT INTO review_evidence (content_id,content_sha256,human_review_confirmed,content_accuracy_confirmed,wildlife_welfare_confirmed,non_graphic_review_passed,media_integrity_review_passed,media_technical_review_passed,watermark_scan_passed,media_accessibility_confirmed,script_originality_confirmed,voiceover_originality_confirmed,reviewer,reviewed_at) VALUES ('legacy-content-001','" + "a".repeat(64) + "',2,1,1,1,1,1,1,1,1,1,'r','2026-01-01')");

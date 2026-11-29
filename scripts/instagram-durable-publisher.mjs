@@ -11,9 +11,8 @@ function safeErrorCode(value) {
  * Wraps the existing two-phase Instagram container/publish lifecycle in the
  * shared D1-backed reservation, audit and reconciliation contract.
  *
- * The legacy state store remains useful for container progress, but it is not
- * the publication authority. A durable reservation replay is deliberately
- * held for owner reconciliation rather than re-entering the provider workflow.
+ * D1 is the sole reservation and provider-progress authority. Only a confirmed
+ * container_created checkpoint can resume; interrupted provider calls require owner review.
  */
 export async function executeInstagramDurablePublication({
   durableApi, contentId, accountId, campaign, gate, runCampaign, shouldOpenCircuit = () => false, now = () => new Date().toISOString()
@@ -21,6 +20,7 @@ export async function executeInstagramDurablePublication({
   if (!durableApi || typeof durableApi.getContent !== "function" ||
       typeof durableApi.getCircuitBreaker !== "function" ||
       typeof durableApi.reservePublication !== "function" ||
+      typeof durableApi.updatePublicationProgress !== "function" ||
       typeof durableApi.recordPublicationAudit !== "function" ||
       typeof durableApi.reconcilePublication !== "function" ||
       typeof durableApi.openCircuitBreaker !== "function" ||
@@ -35,29 +35,38 @@ export async function executeInstagramDurablePublication({
   }
 
   const caption = campaign.caption.trim();
-  const contentResponse = await durableApi.getContent(contentId);
-  const item = contentResponse?.item;
-  if (!item || item.id !== contentId || item.status !== "approved" ||
-      item.caption !== caption || item.caption_sha256 !== gate.caption_sha256 ||
-      item.media_sha256 !== gate.media_sha256[0].toLowerCase()) {
-    throw new Error("Durable Instagram content must be approved and match the exact caption and media hashes.");
-  }
-
-  const circuit = await durableApi.getCircuitBreaker();
-  if (circuit?.open === true) throw new Error("Meta circuit breaker is open; manual owner review is required.");
-
   const fingerprint = sha256(JSON.stringify({
     contentId, accountId: String(accountId), captionSha256: gate.caption_sha256,
     mediaSha256: gate.media_sha256[0].toLowerCase()
   }));
+  const idempotencyKey = "instagram-" + contentId + "-" + fingerprint;
+  const contentResponse = await durableApi.getContent(contentId);
+  const item = contentResponse?.item;
+  const matchingAttempt = item?.attempts?.find((attempt) =>
+    attempt.idempotency_key === idempotencyKey && attempt.platform === "instagram" &&
+    attempt.account_id === String(accountId) && attempt.caption_sha256 === gate.caption_sha256 &&
+    attempt.media_sha256 === gate.media_sha256[0].toLowerCase());
+  const recoverable = item?.status === "approved" ||
+    (item?.status === "publishing" && matchingAttempt?.state === "reserved");
+  if (!item || item.id !== contentId || !recoverable ||
+      item.caption !== caption || item.caption_sha256 !== gate.caption_sha256 ||
+      item.media_sha256 !== gate.media_sha256[0].toLowerCase()) {
+    throw new Error("Durable Instagram content must be approved or have the exact matching reserved attempt with unchanged hashes.");
+  }
+  const circuit = await durableApi.getCircuitBreaker();
+  if (circuit?.open === true) throw new Error("Meta circuit breaker is open; manual owner review is required.");
   const reservation = await durableApi.reservePublication({
     contentId, platform: "instagram", accountId: String(accountId),
-    idempotencyKey: "instagram-" + contentId + "-" + fingerprint,
-    mediaSha256: gate.media_sha256[0].toLowerCase(),
+    idempotencyKey, mediaSha256: gate.media_sha256[0].toLowerCase(),
     captionSha256: gate.caption_sha256
   });
-  if (!reservation?.reservation_id || reservation.state !== "reserved" || reservation.idempotent_replay === true) {
-    throw new Error("Existing or unresolved Instagram reservation requires owner reconciliation; no provider request was repeated.");
+  if (!reservation?.reservation_id || reservation.state !== "reserved") throw new Error("Existing or unresolved Instagram reservation requires owner reconciliation; no provider request was repeated.");
+  const providerPhase = reservation.provider_phase ?? (reservation.idempotent_replay ? "legacy_unknown" : "reserved");
+  if (!["reserved", "container_created"].includes(providerPhase) ||
+      (providerPhase === "container_created" && (typeof reservation.provider_container_id !== "string" || !reservation.provider_container_id))) {
+    try { await durableApi.recordPublicationAudit({ reservationId: reservation.reservation_id, correlationId: randomUUID(), eventType: "provider.ambiguous", errorCode: "INSTAGRAM_PROGRESS_REQUIRES_OWNER_REVIEW" }); } catch {}
+    try { await durableApi.reconcilePublication({ attemptId: reservation.reservation_id, outcome: "ambiguous", errorCode: "INSTAGRAM_PROGRESS_REQUIRES_OWNER_REVIEW" }); } catch {}
+    throw new Error("Instagram provider progress is ambiguous or legacy and requires owner reconciliation; no provider request was repeated.");
   }
 
   const attemptId = reservation.reservation_id;
@@ -90,7 +99,11 @@ export async function executeInstagramDurablePublication({
 
   let result;
   try {
-    result = await runCampaign({ onProviderError });
+    result = await runCampaign({
+      onProviderError, reservation,
+      updateProgress: ({ expectedPhase, phase, providerContainerId }) =>
+        durableApi.updatePublicationProgress({ attemptId, expectedPhase, phase, providerContainerId })
+    });
   } catch (error) {
     let errorCode = "INSTAGRAM_EXECUTION_INTERRUPTED";
     try { await onProviderError(error); }
@@ -127,8 +140,9 @@ export async function executeInstagramDurablePublication({
     }
   }
 
+  if (result?.retryable === true) return { ...result, durableReservationId: attemptId, durableState: "reserved", checkedAt: now() };
   const code = safeErrorCode(result?.code);
-  const ambiguous = /AMBIGUOUS|UNKNOWN|REMOTE_VERIFICATION|UNVERIFIED/i.test(code);
+  const ambiguous = /AMBIGUOUS|UNKNOWN|REMOTE_VERIFICATION|UNVERIFIED|CONTAINER_CREATE/i.test(code);
   try {
     await durableApi.recordPublicationAudit({
       ...auditBase, eventType: ambiguous ? "provider.ambiguous" : "provider.response",

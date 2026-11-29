@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createInstagramApiClient } from "./instagram-runtime-api.mjs";
 import { createPublicMediaHost } from "./instagram-media-host.mjs";
-import { createGitHubInstagramStateStore } from "./instagram-state-store.mjs";
+import { createDurableInstagramStateStore } from "./instagram-state-store.mjs";
 import { runInstagramCampaign } from "./instagram-publisher.mjs";
 import { validateInstagramCampaign } from "./instagram-campaign-gate.mjs";
 import { createDurablePublisherApi } from "./durable-publisher-api.mjs";
@@ -25,12 +25,6 @@ if (approved.length !== 1) {
   console.log(`SAFE STOP: expected exactly one approved Instagram campaign; found ${approved.length}. No Instagram API request was sent.`);
   process.exit(0);
 }
-const stateBranch = "instagram-publishing-state";
-const stateStore = createGitHubInstagramStateStore({
-  token: process.env.GITHUB_TOKEN,
-  repository: process.env.GITHUB_REPOSITORY,
-  branch: stateBranch
-});
 const mediaHost = createPublicMediaHost({ baseUrl: process.env.INSTAGRAM_MEDIA_BASE_URL });
 const api = createInstagramApiClient({
   apiVersion: process.env.META_GRAPH_API_VERSION,
@@ -53,9 +47,10 @@ const result = await executeInstagramDurablePublication({
       app: headers?.app, page: headers?.page, businessUseCase: headers?.businessUseCase,
       retryAfter: headers?.retryAfter
     }),
-  runCampaign: ({ onProviderError }) => runInstagramCampaign({
-    campaign, history: campaigns, products, policy,
-    env: process.env, stateStore, mediaHost, api, onProviderError
+  runCampaign: ({ onProviderError, reservation, updateProgress }) => runInstagramCampaign({
+    campaign, history: campaigns, products, policy, env: process.env,
+    stateStore: createDurableInstagramStateStore({ campaignId: campaign.id, reservation, updateProgress }),
+    mediaHost, api, onProviderError
   })
 });
 if (!result.ok) {

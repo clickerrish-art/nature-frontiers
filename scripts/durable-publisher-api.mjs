@@ -140,6 +140,14 @@ export function createDurablePublisherApi({
         ...(errorCode === undefined ? {} : { error_code: errorCode })
       } });
     },
+    updatePublicationProgress({ attemptId, expectedPhase, phase, providerContainerId }) {
+      if (typeof attemptId !== "string" || !attemptId.trim()) throw new Error("A publication attempt ID is required.");
+      return request("publisher", "/api/publication-attempts/" + encodeURIComponent(attemptId) + "/progress", {
+        method: "POST",
+        body: { expected_phase: expectedPhase, phase,
+          ...(providerContainerId === undefined ? {} : { provider_container_id: providerContainerId }) }
+      });
+    },
     reconcilePublication({ attemptId, outcome, platformPostId, errorCode }) {
       if (typeof attemptId !== "string" || !attemptId.trim()) throw new Error("A publication attempt ID is required.");
       return request("publisher", "/api/publication-attempts/" + encodeURIComponent(attemptId) + "/reconcile", {

@@ -54,3 +54,37 @@ export function createGitHubInstagramStateStore({ token, repository, branch, fet
     }
   };
 }
+
+/** D1-backed adapter for the Instagram container/publish state machine. */
+export function createDurableInstagramStateStore({ campaignId, reservation, updateProgress }) {
+  if (!campaignId || !reservation?.reservation_id || typeof updateProgress !== "function") throw new Error("A durable Instagram reservation and progress updater are required.");
+  const initial = { version: 1, reservations: {} };
+  if (reservation.provider_phase === "container_created") {
+    if (typeof reservation.provider_container_id !== "string" || !reservation.provider_container_id) throw new Error("A persisted Instagram container ID is required to resume container_created progress.");
+    initial.reservations[campaignId] = { campaign_id: campaignId, status: "container_created", container_id: reservation.provider_container_id, started_at: reservation.started_at ?? new Date().toISOString() };
+  } else if (reservation.provider_phase !== "reserved") {
+    throw new Error("Instagram provider progress is ambiguous and requires owner reconciliation.");
+  }
+  let current = structuredClone(initial);
+  return {
+    async read() { return structuredClone(current); },
+    async write(next) {
+      const previous = current.reservations[campaignId], updated = next?.reservations?.[campaignId];
+      if (!updated || updated.campaign_id !== campaignId) throw new Error("Instagram progress must retain its durable campaign reservation.");
+      if (updated.status === "container_creating" && previous?.status === "reserved") {
+        await updateProgress({ expectedPhase: "reserved", phase: "container_creating" });
+      } else if (updated.status === "container_created" && previous?.status === "container_creating") {
+        if (typeof updated.container_id !== "string" || !updated.container_id) throw new Error("Provider container ID is required.");
+        await updateProgress({ expectedPhase: "container_creating", phase: "container_created", providerContainerId: updated.container_id });
+      } else if (updated.status === "publishing" && previous?.status === "container_created") {
+        await updateProgress({ expectedPhase: "container_created", phase: "publishing" });
+      } else if (updated.status === "reserved" && !previous) {
+        // The reservation itself was atomically created by the D1 API.
+      } else if (!["unknown", "published_unverified", "published"].includes(updated.status) && updated.status !== previous?.status) {
+        throw new Error("Unsupported Instagram durable progress transition.");
+      }
+      current = structuredClone(next);
+      return structuredClone(current);
+    }
+  };
+}
