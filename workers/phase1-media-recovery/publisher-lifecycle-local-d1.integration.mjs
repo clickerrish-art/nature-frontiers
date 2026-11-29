@@ -276,7 +276,14 @@ try{
  assert.ok(history.data.events.some(x=>x.event_type==="attempt.reserved"));
  assert.ok(history.data.events.some(x=>x.event_type==="attempt.reconciled.not_dispatched"));
  
-   const planner=await call("/api/publisher/planner",{});assert.equal(planner.status,200,JSON.stringify(planner.data));assert.ok(planner.data.created>=2);assert.equal(planner.data.providerMutation,false);
+   const scheduledCycle=await call("/__local_test/scheduler-cycle",{scheduledTime:Date.now()});
+   assert.equal(scheduledCycle.status,200,JSON.stringify(scheduledCycle.data));
+   assert.equal(scheduledCycle.data.status,"PASS",JSON.stringify(scheduledCycle.data));
+   assert.ok(scheduledCycle.data.planner.created>=2,JSON.stringify(scheduledCycle.data.planner));
+   assert.equal(scheduledCycle.data.maintenance.status,"PASS");
+   assert.equal(scheduledCycle.data.providerMutation,false);
+   assert.equal(scheduledCycle.data.dispatchEnabled,false);
+   const planner={status:scheduledCycle.status,data:scheduledCycle.data.planner};
    const plannedJobs=await call("/api/publisher/jobs",undefined,"GET");
    const safeJob=plannedJobs.data.jobs.find(x=>x.schedule_slot_id===slotSafe),ambiguousJob=plannedJobs.data.jobs.find(x=>x.schedule_slot_id===slotAmbiguous);
    assert.ok(safeJob);assert.ok(ambiguousJob);

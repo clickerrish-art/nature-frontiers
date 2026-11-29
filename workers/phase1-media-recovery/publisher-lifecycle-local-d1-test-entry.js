@@ -1,4 +1,5 @@
 import rehearsal from "./publisher-lifecycle-rehearsal-entry.js";
+import scheduler from "./publisher-scheduler-plan-only.mjs";
 import { createLocalPublisherMediaFixtures } from "./publisher-local-media-fixtures.js";
 
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
@@ -60,6 +61,18 @@ export default {
     if(fixture.key==="private-media/local-publisher-fixtures/facebook-feed.png")fixtureObjects.set("private-media/local-publisher-fixtures/mismatched-hash.png",fixture.bytes);
    }
    return json({loaded,providerMutation:false});
+  }
+  if(url.pathname==="/__local_test/scheduler-cycle"&&request.method==="POST"){
+   if(env.NF_PUBLISHER_LOCAL_D1_TESTS!=="true"||!env.DB)return json({error:"Local scheduler route is disabled"},404);
+   const header=request.headers.get("Authorization")||"",provided=header.startsWith("Bearer ")?header.slice(7):"";
+   if(!env.NF_PUBLISHER_REHEARSAL_OWNER_TOKEN||!equal(provided,env.NF_PUBLISHER_REHEARSAL_OWNER_TOKEN))return json({error:"Owner authentication required"},401);
+   let input;try{input=await request.json()}catch{return json({error:"Invalid JSON"},400)}
+   const pending=[];
+   try{
+    const result=await scheduler.scheduled({scheduledTime:input.scheduledTime},{...env},{waitUntil(promise){pending.push(promise);}});
+    await Promise.all(pending);
+    return json(result);
+   }catch(error){return json({error:error.code||"SCHEDULED_CYCLE_FAILED",message:String(error?.message||error).slice(0,240)},503);}
   }
   if(url.pathname==="/__local_test/d1-batch-rollback"&&request.method==="POST"){
    if(env.NF_PUBLISHER_LOCAL_D1_TESTS!=="true"||!env.DB)return json({error:"Local D1 test route is disabled"},404);
