@@ -427,7 +427,8 @@ assert.equal(igRecoveryAudit[0].actor, igRecoveryWinnerActor);
 const igPublished = await call("/api/content/ig-crocodile-reel-001", "GET");
 const igPublishedJson = await igPublished.json();
 assert.equal(igPublishedJson.item.status, "published");
-assert.equal(igPublishedJson.targets[0].platform_media_id, "instagram-media-123");
+assert.equal(igPublishedJson.targets[0].platform_media_id, igRecoveryWinnerRemoteId,
+  "the published target must retain the remote media ID returned by the winning concurrent owner");
 
 const expiredCaption = "Expired licence test.";
 const expiredCaptionHash = createHash("sha256").update(expiredCaption).digest("hex");
