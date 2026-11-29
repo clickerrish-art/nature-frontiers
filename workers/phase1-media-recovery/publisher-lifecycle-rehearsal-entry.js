@@ -32,7 +32,8 @@ export default {
    const result=await runDurablePublisherMaintenance(env);
    return json(result);
   }
-  const session={user:{id:env.NF_PUBLISHER_REHEARSAL_OWNER_ID||"",role:"owner"}};
+  const localTestPrincipal=env.NF_PUBLISHER_LOCAL_D1_TESTS==="true"?request.headers.get("X-Local-Test-Principal"):null;
+  const session={user:{id:localTestPrincipal||env.NF_PUBLISHER_REHEARSAL_OWNER_ID||"",role:"owner"}};
   const response=await handleDurablePublisherLifecycle(request,env,session);
   return response||json({error:"Not found"},404);
  }
