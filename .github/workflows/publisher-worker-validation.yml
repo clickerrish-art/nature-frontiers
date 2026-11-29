@@ -52,8 +52,10 @@ jobs:
         run: for file in workers/phase1-media-recovery/*.js workers/phase1-media-worker/*.js; do node --check "$file"; done
       - name: Test header-authenticated Phase 1 media recovery runner (in-memory only)
         run: npm run test:phase1-recovery
-      - name: Verify zero-cost FFmpeg media decoder is available
+      - name: Install zero-cost FFmpeg media decoder on the ephemeral runner
         run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
           command -v ffmpeg
           command -v ffprobe
           ffmpeg -version | head -n 1
