@@ -67,15 +67,17 @@ export function createDurablePublisherApi({
       role: "publisher",
       actor: requiredIdentity(publisherId, "PUBLISHER_DISPATCH_ID"),
       secret: requiredSecret(publisherSecret, "PUBLISHER_DISPATCH_SECRET")
-    },
-    owner: {
+    }
+  };
+  if (ownerSecret !== undefined || ownerId !== undefined) {
+    roles.owner = {
       role: "owner",
       actor: requiredIdentity(ownerId, "PUBLISHER_OWNER_ID"),
       secret: requiredSecret(ownerSecret, "PUBLISHER_OWNER_SECRET")
+    };
+    if (roles.publisher.actor === roles.owner.actor || roles.publisher.secret === roles.owner.secret) {
+      throw new Error("Publisher and owner API identities and signing secrets must be distinct.");
     }
-  };
-  if (roles.publisher.actor === roles.owner.actor || roles.publisher.secret === roles.owner.secret) {
-    throw new Error("Publisher and owner API identities and signing secrets must be distinct.");
   }
 
   async function request(roleName, path, { method = "GET", body } = {}) {
@@ -140,7 +142,7 @@ export function createDurablePublisherApi({
     },
     reconcilePublication({ attemptId, outcome, platformPostId, errorCode }) {
       if (typeof attemptId !== "string" || !attemptId.trim()) throw new Error("A publication attempt ID is required.");
-      return request("owner", "/api/publication-attempts/" + encodeURIComponent(attemptId) + "/reconcile", {
+      return request("publisher", "/api/publication-attempts/" + encodeURIComponent(attemptId) + "/reconcile", {
         method: "POST",
         body: {
           outcome,
