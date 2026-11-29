@@ -33,6 +33,12 @@ Route permissions are fixed in source: creator creates drafts and submits them f
 
 The previous shared `PUBLISHER_API_TOKEN` is not a fallback. No live credentials are required by CI. Do not enable publishing, disable dry-run, or deactivate the emergency stop as part of this engineering work.
 
+### Exact caption and media approval binding
+
+Publisher migration `0005_exact_caption_publication_binding.sql` adds SHA-256 columns for the exact caption to content, review evidence, approvals and publication attempts, and stores the destination account plus media hash on each attempt. New content creation computes the caption hash from the exact UTF-8 caption bytes. Review evidence and approval must carry that same caption hash and the exact media hash. Reservation idempotency replays only when content ID, platform, destination account, caption hash and media hash all match. A changed payload under an existing idempotency key is rejected.
+
+Legacy rows without a caption hash are not silently backfilled or approved. They must be re-created or explicitly re-reviewed through the authorized workflow. Migration 0005 is source-controlled and covered by the disposable SQLite test; it has not been applied to staging or production.
+
 ## Expected GitHub Actions secret names
 
 ### Facebook Page
