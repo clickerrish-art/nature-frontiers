@@ -135,6 +135,7 @@ const rights = await call("/api/content/crocodile-reel-001/rights", "PUT", {
   verified_by: "forged-body-reviewer", verified_at: "2026-11-21T05:00:00.000Z"
 }, "reviewer");
 assert.equal(database.prepare("SELECT verified_by FROM media_rights WHERE media_sha256 = ?").get(mediaHash).verified_by, "nf-independent-reviewer");
+assert.notEqual(database.prepare("SELECT verified_at FROM media_rights WHERE media_sha256 = ?").get(mediaHash).verified_at, "2026-11-21T05:00:00.000Z");
 assert.equal(rights.status, 200);
 
 const mediaEvidence = await call("/api/content/crocodile-reel-001/media-evidence", "PUT", {
@@ -147,6 +148,7 @@ const mediaEvidence = await call("/api/content/crocodile-reel-001/media-evidence
   on_screen_disclosure_media_sha256: mediaHash, caption_attribution: "Footage: Creator via Pexels."
 }, "reviewer");
 assert.equal(database.prepare("SELECT provenance_reviewer FROM media_evidence WHERE media_sha256 = ?").get(mediaHash).provenance_reviewer, "nf-independent-reviewer");
+assert.notEqual(database.prepare("SELECT provenance_reviewed_at FROM media_evidence WHERE media_sha256 = ?").get(mediaHash).provenance_reviewed_at, "2026-11-21T05:05:00.000Z");
 assert.equal(mediaEvidence.status, 200);
 
 const missingDisclosureHash = await call("/api/content/crocodile-reel-001/media-evidence", "PUT", {
@@ -185,6 +187,7 @@ assert.equal(incompleteReview.status, 400);
 const reviewRecorded = await call("/api/content/crocodile-reel-001/review-evidence", "PUT", reviewBody, "reviewer");
 assert.equal(reviewRecorded.status, 200);
 assert.equal(database.prepare("SELECT reviewer FROM review_evidence WHERE content_id = ?").get("crocodile-reel-001").reviewer, "nf-independent-reviewer");
+assert.notEqual(database.prepare("SELECT reviewed_at FROM review_evidence WHERE content_id = ?").get("crocodile-reel-001").reviewed_at, "2026-11-21T05:10:00.000Z");
 
 const submitted = await call("/api/content/crocodile-reel-001/submit-review", "POST", {});
 assert.equal(submitted.status, 200);
