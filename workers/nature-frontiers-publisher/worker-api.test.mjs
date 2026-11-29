@@ -55,6 +55,8 @@ const env = {
   PUBLISHER_DISPATCH_ID: "nf-publisher-service",
   PUBLISHER_OWNER_SECRET: "owner-test-secret-0123456789abcdef",
   PUBLISHER_OWNER_ID: "nf-owner-recovery",
+  PUBLISHER_OWNER_RECOVERY_SECRET: "second-owner-test-secret-0123456789",
+  PUBLISHER_OWNER_RECOVERY_ID: "nf-second-owner-recovery",
   PUBLISH_ENABLED: "false",
   PUBLISH_DRY_RUN: "true",
   PUBLISH_EMERGENCY_STOP: "true",
@@ -83,7 +85,8 @@ const roleTokens = {
   creator: await createToken("creator", env.PUBLISHER_CREATOR_SECRET, env.PUBLISHER_CREATOR_ID),
   reviewer: await createToken("reviewer", env.PUBLISHER_REVIEWER_SECRET, env.PUBLISHER_REVIEWER_ID),
   publisher: await createToken("publisher", env.PUBLISHER_DISPATCH_SECRET, env.PUBLISHER_DISPATCH_ID),
-  owner: await createToken("owner", env.PUBLISHER_OWNER_SECRET, env.PUBLISHER_OWNER_ID)
+  owner: await createToken("owner", env.PUBLISHER_OWNER_SECRET, env.PUBLISHER_OWNER_ID),
+  ownerRecovery: await createToken("owner", env.PUBLISHER_OWNER_RECOVERY_SECRET, env.PUBLISHER_OWNER_RECOVERY_ID)
 };
 
 function request(path, method = "GET", body, token = "creator") {
@@ -384,10 +387,25 @@ assert.equal(igPublisherCannotRecover.status, 403);
 assert.equal(igAmbiguous.status, 200);
 const igHeld = await call("/api/content/ig-crocodile-reel-001", "GET");
 assert.equal((await igHeld.json()).item.status, "held");
-const igConfirmed = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/reconcile", "POST", {
-  outcome: "confirmed", platform_post_id: "instagram-media-123"
-}, "owner");
-assert.equal(igConfirmed.status, 200);
+const igRecoveryPath = "/api/publication-attempts/" + igReservationJson.reservation_id + "/reconcile";
+const [igOwnerOneRecovery, igOwnerTwoRecovery] = await Promise.all([
+  call(igRecoveryPath, "POST", { outcome: "confirmed", platform_post_id: "instagram-media-123" }, "owner"),
+  call(igRecoveryPath, "POST", { outcome: "confirmed", platform_post_id: "instagram-media-456" }, roleTokens.ownerRecovery)
+]);
+assert.deepEqual([igOwnerOneRecovery.status, igOwnerTwoRecovery.status].sort((a, b) => a - b), [200, 409],
+  "two distinct owner identities recovering one ambiguous attempt concurrently must yield one success and one conflict");
+const igRecoveryWinner = igOwnerOneRecovery.status === 200 ? 0 : 1;
+const igRecoveryWinnerActor = igRecoveryWinner === 0 ? env.PUBLISHER_OWNER_ID : env.PUBLISHER_OWNER_RECOVERY_ID;
+const igRecoveryWinnerRemoteId = igRecoveryWinner === 0 ? "instagram-media-123" : "instagram-media-456";
+const igRecoveryWinnerPayload = await (igRecoveryWinner === 0 ? igOwnerOneRecovery : igOwnerTwoRecovery).json();
+assert.equal(igRecoveryWinnerPayload.state, "confirmed");
+const igRecoveredAttempt = database.prepare("SELECT state, platform_post_id FROM publication_attempts WHERE id = ?").get(igReservationJson.reservation_id);
+assert.equal(igRecoveredAttempt.state, "confirmed");
+assert.equal(igRecoveredAttempt.platform_post_id, igRecoveryWinnerRemoteId);
+const igRecoveryAudit = database.prepare("SELECT actor FROM audit_events WHERE content_id = ? AND event_type = 'publication.confirmed'")
+  .all("ig-crocodile-reel-001");
+assert.equal(igRecoveryAudit.length, 1, "only the winning owner transition may write a confirmation audit event");
+assert.equal(igRecoveryAudit[0].actor, igRecoveryWinnerActor);
 const igPublished = await call("/api/content/ig-crocodile-reel-001", "GET");
 const igPublishedJson = await igPublished.json();
 assert.equal(igPublishedJson.item.status, "published");
