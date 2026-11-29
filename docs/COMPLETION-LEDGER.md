@@ -7,11 +7,9 @@ Scope: Nature Frontiers Facebook + Instagram automation only. No SonicVhibez cha
 
 ## Current exact-head evidence
 
-- Prior exact-head run `46299322053` on `5f2ab155aec6870c411c3b1485a44a267930a607` failed in `workers/nature-frontiers-publisher/worker-api.test.mjs`, step 14 (SQLite-backed content, rights, approvals and durable reservation API). Later test steps were skipped because this required step failed.
-- Root cause confirmed by source inspection: the review-evidence route selected only `id, media_sha256, status`, then read `item.caption` and `item.caption_sha256`. Both required fields were absent from the row, so valid exact-caption hash evidence was rejected.
-- Implementation commit `d2cf23d1e339a2e7607091efdae79abfda2f592c` changes the review-evidence SELECT to include `caption` and `caption_sha256`. Hash comparisons remain strict and unchanged.
-- The root-cause commit adds regression coverage for UTF-8/Unicode, CRLF line endings, tabs, trailing whitespace, punctuation, empty/whitespace-only rejection, and a 10,000-character caption boundary. It asserts exact caption persistence and SHA-256 over UTF-8 bytes. Follow-up commit `f49db2eeef150cae50a08afdaf9e57d143215ad1` updates the expected content-list count to include the new long-caption fixture.
-- Exact-head CI for the updated branch head is pending; no test is marked PASS until its run and logs are inspected.
+- Workflow run `46300714392` checked out commit `f49db2eeef150cae50a08afdaf9e57d143215ad1` (not the subsequently updated PR head `520eb66e01f53eee9b3d787dcc7039c93d027ec8`). Job `141464800202`, step 14 (`node workers/nature-frontiers-publisher/worker-api.test.mjs`) failed at test line 259: expected HTTP 409 but received 400. The full job log confirms this was the wrong-account reservation fixture reaching request validation without the required caption hash. The later workflow steps 15–20 were skipped.
+- Implementation commit `ab469d5465bfb6018827e2e77a2f0d807c1b6972` adds the already-computed `captionHash` to the wrong-account reservation request fixture. The expected `wrongAccount.status === 409` assertion and all production validation remain unchanged.
+- Exact-head validation is running against `ab469d5465bfb6018827e2e77a2f0d807c1b6972`: publisher Worker validation run `46301762600` (job `141468023847`), staging Meta OAuth validation run `46301762720`, gated publishing safety run `46301762642`, and offline durable publisher media handoff run `46301762632`. The latter run's job completed successfully; the other runs were still in progress at the last inspection. No pending run is marked PASS.
 
 ## Authoritative remaining-work ledger
 
