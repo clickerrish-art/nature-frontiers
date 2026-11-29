@@ -31,7 +31,7 @@ function mp4Fixture(sampleByte) {
   tkhdPayload.set(u32(960 << 16), tkhdPayload.length - 4);
   const tkhd = fullBox("tkhd", tkhdPayload);
   const hdlrPayload = new Uint8Array(20);
-  hdlrPayload.set(ascii("vide"), 8);
+  hdlrPayload.set(ascii("vide"), 4);
   const hdlr = fullBox("hdlr", hdlrPayload);
   const mdhdPayload = new Uint8Array(20);
   mdhdPayload.set(u32(24), 8);
