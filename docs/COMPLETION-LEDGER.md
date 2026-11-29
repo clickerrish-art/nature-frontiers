@@ -239,3 +239,57 @@ The same exact-head local-D1 run 46314152450 / job 141507058123 verified four me
 ### Next exact action — Gate 5 source/local compatibility
 
 Build a dedicated Wrangler local-D1 harness for workers/nature-frontiers-publisher using a synthetic D1 ID, the exact migrations 0001–0007, and a local-only Worker entrypoint. Apply migrations, verify the API schema/health gate, then exercise content/rights/approval, reservation/progress, idempotency, ambiguity and owner recovery against the real local D1 binding. Keep the harness free of account IDs, remote D1 IDs, R2 bindings, Meta secrets, Cron triggers and provider dispatch. This improves Cloudflare D1 compatibility evidence but does not clear remote deployment authorization or historical staging/production provenance.
+
+
+## 2026-11-30 — exact-head Gate 5 local publisher D1 harness failure
+
+This entry supersedes the earlier Gate 5 next action. It records the actual result of the dedicated publisher Worker local-D1 harness. Earlier historical entries are retained and are not promoted to current-head evidence.
+
+### Exact source and PR state
+
+- Repository: `clickerrish-art/nature-frontiers`.
+- Branch: `codex/nf-durable-publisher-api`.
+- Exact tested source SHA: `4bce6a83bd558a65c6cb8e7eb54aa11ea2428c43`.
+- Corrective commit under test: `4bce6a83bd558a65c6cb8e7eb54aa11ea2428c43`, message: `fix: resolve local D1 migrations relative to Wrangler config`.
+- PR #30: OPEN, DRAFT, UNMERGED; no merge or base-branch change performed.
+- Workflow: [run 46316235745](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46316235745), job `worker-and-platform-safety`, job ID `141513644808`; final conclusion FAILURE.
+
+### Exact step results
+
+| Step | Status | Evidence |
+|---|---|---|
+| 1–11 | PASS | Setup, catalogue, migration planner contracts, syntax, mocked adapter contracts, Phase 1 recovery tests and FFmpeg installation completed successfully. |
+| 12 — exact-source durable lifecycle against disposable local D1 | PASS | Integration summary reported 19 migrations, migration hashes, migration failure atomicity/replay, health, exact-hash approval, concurrency, rollback cases, lease/recovery, append-only history, restart persistence and real media decode. Provider mutation=false. |
+| 13 — publisher migration schema and failed-upgrade rollback | PASS | `npm run test:publisher-schema` reported migration order, legacy-row preservation, exact-hash upgrade boundary, tables, columns, indexes, foreign keys, CHECK constraints and atomic failed-upgrade rollback PASS. |
+| 14 — publisher API against disposable Wrangler local D1 | FAIL | `node workers/nature-frontiers-publisher/local-d1.integration.mjs` failed at line 76: `local D1 migration ledger missing 0001_initial_schema.sql`. Captured Wrangler output: `No migrations to apply!`. |
+| 15–22 | SKIPPED | Downstream steps did not execute after step 14 failed. They are NOT PASS and are NOT independently classified as implementation failures. |
+
+### Step 14 diagnosis — observed facts, not an assumed fix
+
+- The harness uses a fresh temporary directory for `--persist-to`, applies migrations, then runs `d1 migrations list` against the same configured local database.
+- The configured database name is `nf-publisher-api-local-test`; its ID is synthetic.
+- Current Wrangler config blob SHA: `e7b9beba6c5a0a34909ed8df4f8562e1d5341511`; it sets `migrations_dir = "migrations"`.
+- The source-controlled directory `workers/nature-frontiers-publisher/migrations` exists and contains migrations `0001_initial_schema.sql` through `0007_instagram_provider_progress.sql`.
+- Despite those files existing in the repository, the captured migration-list output contains no expected migration ledger entries and reports `No migrations to apply!`.
+- The previous config value `workers/nature-frontiers-publisher/migrations` was corrected to `migrations`, but that edit alone did not make step 14 pass.
+- Root cause is NOT YET FULLY ISOLATED. Do not make another speculative path edit or weaken the migration assertion. Inspect Wrangler 4.169.0 config resolution, command output from both apply and list, the resolved migrations directory, local D1 persistence path and migration-ledger contents. Add explicit diagnostics/assertions that prove the resolved source directory and applied ledger.
+
+### Current completion status
+
+| Gate | Status | Current evidence / remaining work |
+|---|---|---|
+| Repository/PR safety | PASS | Branch and PR metadata rechecked before this ledger update; PR remains open/draft/unmerged. |
+| Phase 1 durable lifecycle rehearsal | PASS — isolated local D1 | Exact-head step 12 passed; it is not a substitute for the separate publisher Worker API integration. |
+| Publisher migration schema/rollback | PASS — offline schema test | Exact-head step 13 passed; actual Wrangler migration application remains blocked by step 14. |
+| Publisher Worker local-D1 bootstrap/health/API | INCOMPLETE | Step 14 fails before Worker health/API assertions. Diagnose and fix without removing the ledger check. |
+| Publisher Worker routes/API regression | NOT TESTED in this run | Steps 15–16 skipped. |
+| Meta webhook/Instagram/prepublish/fail-closed/CI-secret gates | NOT TESTED in this run | Steps 17–22 skipped. |
+| Prior Gate 1–4 evidence | HISTORICAL / REQUIRES FINAL-HEAD RECONFIRMATION WHERE SOURCE CHANGED | Earlier ledger entries record passing runs on earlier SHAs. Do not silently treat those as proof for later source changes. |
+| Dashboard integrated browser acceptance | NOT TESTED | Requires a synthetic end-to-end browser workflow and server integration evidence. |
+| Backup/restore and operational runbooks | NOT TESTED | Must be exercised with disposable resources and documented. |
+| Live Meta identity/OAuth/provider verification | BLOCKED / NOT TESTED LIVE | Requires separately authorized account access; no credentials in CI. |
+| Deployment/production release | BLOCKED | Explicitly prohibited by current scope; no deployment or remote mutation. |
+
+### Next exact action
+
+Before any edit, reverify branch/PR head and fetch current blobs. Diagnose why Wrangler 4.169.0 reports zero migrations even though the seven source files exist. Determine whether the config is loaded, the resolved migrations directory, whether `--persist-to` is honored by the D1 migration commands, and what the list command actually returns. Add a regression check for the discovered cause, commit only to `codex/nf-durable-publisher-api`, then wait for and inspect the new exact-head workflow. Do not run steps 15–22 manually around the failed workflow gate and do not weaken the assertion.
