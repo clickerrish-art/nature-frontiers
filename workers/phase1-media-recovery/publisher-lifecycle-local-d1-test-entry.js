@@ -29,7 +29,7 @@ const localMediaTransformations={
  }
 };
 const localImageDecoder=async blob=>{
- const dimensions=blob.type==="image/jpeg"?{width:320,height:320}:{width:1,height:1};
+ const dimensions=blob.type==="image/jpeg"?{width:320,height:320}:{width:2,height:2};
  return {...dimensions,close(){}};
 };
 export default {
