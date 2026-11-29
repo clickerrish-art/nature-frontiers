@@ -617,9 +617,22 @@ export default {
       if (request.method !== "GET") return json({ ok: false, error: "method_not_allowed" }, 405);
       try {
         const requiredTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events"];
+        const requiredColumns = {
+          content_items: ["caption_sha256"],
+          approvals: ["caption_sha256"],
+          review_evidence: ["caption_sha256"],
+          publication_attempts: ["caption_sha256", "media_sha256", "account_id"]
+        };
         const tableRows = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('content_items','approvals','audit_events','content_targets','media_rights','media_evidence','review_evidence','publication_attempts','meta_webhook_events')").all();
         const foundTables = new Set((tableRows?.results || []).map((row) => row.name));
-        const schemaReady = requiredTables.every((name) => foundTables.has(name));
+        let schemaReady = requiredTables.every((name) => foundTables.has(name));
+        if (schemaReady) {
+          for (const [table, columns] of Object.entries(requiredColumns)) {
+            const columnRows = await env.DB.prepare("PRAGMA table_info(" + table + ")").all();
+            const foundColumns = new Set((columnRows?.results || []).map((row) => row.name));
+            if (columns.some((column) => !foundColumns.has(column))) schemaReady = false;
+          }
+        }
         return Response.json({
           service: "nature-frontiers-publisher",
           status: schemaReady ? "online" : "degraded",
