@@ -35,7 +35,7 @@ function ownerAuthorized(request,env){
  const supplied=authorization.startsWith("Bearer ")?authorization.slice(7):"";
  return equal(supplied,expected)?{ok:true}:{ok:false,status:401,error:"Owner authentication required"};
 }
-export async function runPhase1Recovery(env,triggeredBy="authenticated_http"){
+export async function runPhase1Recovery(env,triggeredBy="authenticated_http",recoveryHandler=phase1Recovery){
  const ownerToken=env.NF_PUBLISHER_REHEARSAL_OWNER_TOKEN||"";
  if(ownerToken.length<32)throw new Error("Runner owner secret is unavailable");
  if(!env.MEDIA_BUCKET||typeof env.MEDIA_BUCKET.get!=="function"||typeof env.MEDIA_BUCKET.put!=="function"||typeof env.MEDIA_BUCKET.head!=="function")throw new Error("Isolated R2 bucket binding is unavailable");
@@ -46,7 +46,7 @@ export async function runPhase1Recovery(env,triggeredBy="authenticated_http"){
  const nonce=[...crypto.getRandomValues(new Uint8Array(16))].map(value=>value.toString(16).padStart(2,"0")).join("");
  const startedAt=new Date().toISOString();
  const request=new Request("https://phase1.internal/__phase1-test/recovery",{method:"POST",headers:{"Authorization":"Bearer "+ownerToken,"X-NF-Run-Nonce":nonce}});
- const response=await phase1Recovery.fetch(request,env);
+ const response=await recoveryHandler.fetch(request,env);
  const captured=await captureWorkerResponse(response);
  const completedAt=new Date().toISOString();
  let payload=null;try{payload=JSON.parse(captured.bodyText)}catch{}
