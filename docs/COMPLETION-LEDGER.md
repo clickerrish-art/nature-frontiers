@@ -117,3 +117,60 @@ Inspect the durable publisher Worker validation workflow triggered by the final 
 ### Updated next action
 
 Inspect run `46311088614`, especially job `worker-and-platform-safety` and step 15. Confirm the deterministic two-owner barrier, exactly one HTTP 200 and one HTTP 409, persisted winning media ID, and exactly one winner-attributed audit row. Record its exact job/step evidence before progressing.
+
+
+## 2026-11-29 — Gate 1 and Gate 2 exact-head verification; transition to Gate 3
+
+This section supersedes the previous "Next exact action" above. Historical entries are retained.
+
+### Gate 1 — PASS
+
+- The deterministic two-owner Instagram ambiguous-recovery race is implemented in workers/nature-frontiers-publisher/worker-api.test.mjs.
+- The D1 batch gates dependent target/content/audit writes on the successful conditional state transition. The competing owner receives HTTP 409; only the winner may confirm the target and append the confirmation audit.
+- Exact source run 46311581471 tested commit 8edd3381923ada8883dae622545f0d1224f6d184; step 15 and the full Worker job passed.
+- Latest exact-head Worker validation run 46313405825, run number 699, tested commit 412eef317d597967a626565e01a6eda32547a00f; job worker-and-platform-safety ID 141504717659; steps 4–21 all completed successfully. This re-ran the two-owner API regression on the current head.
+
+### Gate 2 — IMPLEMENTED; exact-head offline verification PASS
+
+Implementation commits:
+- 4db7d60bab6fc60ebcea535be63a985414fcf0d3: adds migration 0007_instagram_provider_progress.sql; introduces the publisher-authenticated D1 progress endpoint; persists provider_phase and provider_container_id; adds progress audit events; and moves the active Instagram publishing entry point from GitHub JSON state to the shared D1-backed state adapter.
+- 14e556d0001f20d92e1e20706f0a6c38f010e8f5: makes Worker health fail closed when either required Instagram progress column is missing and updates the publishing-safety assertion to verify the D1-backed production wiring.
+- 412eef317d597967a626565e01a6eda32547a00f: adds direct tests for D1-backed phase transitions, confirmed-container resume, ambiguous-phase refusal, failed-checkpoint behavior and exact health-schema column checks.
+
+Durability and recovery behavior:
+- New attempts start at reserved.
+- Instagram persists container_creating before the remote container request, then container_created with the returned container ID, then publishing before the remote publish request.
+- A confirmed container_created attempt can resume by reusing its persisted container ID; it does not create a second container.
+- An interrupted container_creating or publishing attempt is not automatically retried. It is moved to ambiguous owner reconciliation.
+- Legacy attempts migrate as legacy_unknown and are not silently treated as safe to resume.
+- Retryable container-not-ready/quota outcomes preserve the reserved attempt and confirmed container checkpoint for a later retry.
+- D1 checkpoint failure prevents the local campaign state from advancing.
+
+Exact-head verification on commit 412eef317d597967a626565e01a6eda32547a00f:
+- Worker validation run 46313405825, job 141504717659: PASS, steps 4–21 all successful. This includes the disposable local-D1 lifecycle, migration schema and rollback, health/media/webhook routes, SQLite-backed content/rights/approval/reservation API, Instagram API/campaign gates, media/readiness contracts, cross-platform prepublish gate, fail-closed controls and CI credential-exposure check.
+- Worker validation run 46313400385 on the same exact SHA also completed successfully.
+- Gated publishing run 46313405852: safety tests and offline contracts passed. Live Facebook Page adapter, live Instagram publisher and Unified Login SUAT were SKIPPED; these remain unverified live-platform checks.
+- Meta OAuth scope-isolation run 46313405888: PASS.
+- Exact-hash offline media handoff run 46313405823: PASS.
+- No deployment, remote D1/R2 mutation, live Meta publishing request or public post was performed.
+
+### Remaining gate statuses
+
+| Gate | Status | Evidence / blocker | Next action |
+|---|---|---|---|
+| 0 — Baseline and PR boundaries | PASS | PR #30 remains open/draft/unmerged; no changes to main. | Preserve these boundaries. |
+| 1 — Concurrency and recovery | PASS | Exact-head deterministic two-owner regression passed on run 46313405825. | No repeat unless source changes. |
+| 2 — Durable state and adapters | PASS — offline | D1 Instagram progress migration, adapter, safe resume/ambiguity handling and tests passed on run 46313405825. | Proceed to scheduler/orchestration integration. |
+| 3 — Scheduling and orchestration | NOT_TESTED | Full scheduled execution, owner-scoped lock acquire/release, lease/backoff and restart recovery are not yet proven as one integrated production lifecycle. | Inspect existing scheduler and D1 job/lock implementation; implement missing links without live DB mutation. |
+| 4 — Platform capabilities | NOT_TESTED | Full supported media/capability matrix and provider-side behavior not all proven. | Complete offline capability matrix before any live checks. |
+| 5 — Cloudflare deployment readiness | BLOCKED | No isolated authorized deployment target and migration provenance evidence. | Keep deployment disabled; obtain explicit environment authorization and verify target provenance first. |
+| 6 — Meta authentication | PARTIAL / NOT TESTED LIVE | OAuth scope-isolation CI passed; live Page identity, Instagram readiness and SUAT remain skipped. | Perform read-only checks only when configured credentials and authorization exist. |
+| 7 — Campaign/media readiness | BLOCKED | Final owner-approved campaigns, assets, exact hashes and rights evidence remain incomplete. | Prepare and review real assets; do not invent approvals. |
+| 8 — End-to-end dry run | NOT_TESTED | Full integrated Facebook then Instagram dry run not established. | Run after Gates 3–7. |
+| 9 — Controlled live verification | SKIPPED | No explicit live-publication authorization. | Requires separate explicit owner authorization after all prior gates pass. |
+| 10 — Monitoring/operations | NOT_TESTED | Full alerts, operator recovery and deployment observability evidence incomplete. | Verify after isolated deployment readiness. |
+| 11 — Final acceptance | BLOCKED | Gates 3–10 remain incomplete, blocked or skipped. | Do not claim 100% or production readiness yet. |
+
+### Next exact action — Gate 3
+
+Inspect the existing scheduled workflow, publisher job/lease tables, worker claim/release/reaper paths and current D1 API. Build one integrated offline test sequence covering scheduled job selection, owner-scoped lock acquisition, idempotent claim, lease expiry, safe retry/backoff, owner-only release, process restart and ambiguous-attempt handling. Preserve the no-live-DB/no-live-Meta boundaries. Do not repeat the completed Gate 1 or Gate 2 suites except as regression tests on the final exact head.
