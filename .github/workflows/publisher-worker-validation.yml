@@ -7,6 +7,7 @@ on:
     paths:
       - "workers/nature-frontiers-publisher/**"
       - "workers/phase1-media-recovery/**"
+      - "workers/phase1-media-worker/**"
       - "workers/nf-adapter-worker-rehearsal/**"
       - "scripts/**"
       - "package.json"
@@ -17,6 +18,7 @@ on:
     paths:
       - "workers/nature-frontiers-publisher/**"
       - "workers/phase1-media-recovery/**"
+      - "workers/phase1-media-worker/**"
       - "workers/nf-adapter-worker-rehearsal/**"
       - "scripts/**"
       - "package.json"
@@ -47,7 +49,7 @@ jobs:
       - name: Check Worker syntax
         run: node --check workers/nature-frontiers-publisher/worker.js && node --check workers/nf-adapter-worker-rehearsal/worker.js && node --check workers/nf-adapter-worker-rehearsal/operator-interface.mjs
       - name: Check isolated Phase 1 media recovery Worker syntax
-        run: for file in workers/phase1-media-recovery/*.js; do node --check "$file"; done
+        run: for file in workers/phase1-media-recovery/*.js workers/phase1-media-worker/*.js; do node --check "$file"; done
       - name: Test header-authenticated Phase 1 media recovery runner (in-memory only)
         run: npm run test:phase1-recovery
       - name: Test health, media and signed Meta webhook routes
