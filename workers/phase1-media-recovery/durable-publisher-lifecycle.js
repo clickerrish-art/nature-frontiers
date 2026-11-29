@@ -181,14 +181,19 @@ export async function handleDurablePublisherLifecycle(request,env,session){
   if(["approve","claim","reserve-attempt","prepare"].includes(action))await requireCurrentPublisherEligibility(db,job);
   if(action==="prepare"){
    if(job.status!=="approved")throw fail("Only an owner-approved publisher job can enter media preparation",409);
+   const payload=JSON.parse(job.payload_json||"{}");
+   const adapter=resolvePublisherAdapter({platform:job.platform,contentType:payload.contentType});
    const media=await loadApprovedPublisherMedia({db,bucket:env.MEDIA_BUCKET,job,mediaBinding:env.MEDIA});
    const prepared=prepareWorkerPublisherAdapter({job,media});
+   if(adapter.adapterId!==prepared.adapterId||adapter.status!=="WORKER_NATIVE_PREPARE_ONLY"||
+      adapter.dispatchEnabled!==false||adapter.providerMutation!==false)
+    throw fail("Publisher adapter registry and Worker preparation implementation do not match",409);
    let mediaDelivery=null;
    if(job.platform==="instagram"&&prepared.contentType==="feed_post"){
     let allowedHosts=[];try{allowedHosts=JSON.parse(env.MEDIA_DELIVERY_ALLOWED_HOSTS||"[]")}catch{throw fail("MEDIA_DELIVERY_ALLOWLIST_INVALID","Instagram media delivery hostname allowlist is invalid",503)}
     mediaDelivery=await createTemporaryInstagramMediaUrl({job,media,origin:new URL(request.url).origin,secret:env.MEDIA_DELIVERY_HMAC_SECRET,allowedHosts});
    }
-   return json({jobId:id,status:prepared.status,adapterId:prepared.adapterId,platform:prepared.platform,contentType:prepared.contentType,
+   return json({jobId:id,status:prepared.status,adapterId:adapter.adapterId,platform:prepared.platform,contentType:prepared.contentType,
     media:{sha256:prepared.media.sha256,mimeType:prepared.media.mimeType,byteLength:prepared.media.byteLength,inspection:{level:prepared.media.inspection.validationLevel,decoded:prepared.media.inspection.decoded,format:prepared.media.inspection.format,width:prepared.media.inspection.width,height:prepared.media.inspection.height,durationSeconds:prepared.media.inspection.durationSeconds,frameRate:prepared.media.inspection.frameRate},decode:prepared.media.decode},
     mediaDelivery,planOnly:true,dispatchEnabled:false,providerMutation:false,videoMetadataValidation:prepared.media.decode.method==="cloudflare-media-transformations"?"FULL_VIDEO_SEGMENT_DECODE":"FULL_IMAGE_DECODE"});
   }
