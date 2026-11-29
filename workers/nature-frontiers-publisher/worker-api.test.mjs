@@ -409,6 +409,18 @@ const igContainerCreated = await call("/api/publication-attempts/" + igReservati
   expected_phase: "container_creating", phase: "container_created", provider_container_id: "ig-container-123"
 }, "publisher");
 assert.equal(igContainerCreated.status, 200);
+// Rights can expire after the provider container ID has been durably checkpointed.
+// Replaying the same reservation must revalidate mutable rights before it can resume.
+database.prepare("UPDATE media_rights SET expires_at = ? WHERE media_sha256 = ?")
+  .run("2000-01-01T00:00:00.000Z", igMediaHash);
+const expiredRightsResume = await call("/api/publication-reservations", "POST", igWinnerBody, "publisher");
+assert.equal(expiredRightsResume.status, 409,
+  "an expired licence must block an idempotent resume even when an Instagram container ID is persisted");
+assert.equal(database.prepare("SELECT provider_phase FROM publication_attempts WHERE id = ?")
+  .get(igReservationJson.reservation_id).provider_phase, "container_created",
+  "blocked resume must preserve the durable provider checkpoint without advancing it");
+// Restore the isolated fixture only so the remaining positive lifecycle assertions can run.
+database.prepare("UPDATE media_rights SET expires_at = NULL WHERE media_sha256 = ?").run(igMediaHash);
 assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "container_creating", phase: "container_created", provider_container_id: "different-container"
 }, "publisher")).status, 409);
