@@ -225,6 +225,7 @@ async function resolveApiPrincipal(request, env) {
 function requiredApiRoles(parts, method) {
   if (parts.length === 2 && parts[1] === "content" && method === "GET") return ["creator", "reviewer", "publisher", "owner"];
   if (parts.length === 3 && parts[1] === "content" && method === "GET") return ["creator", "reviewer", "publisher", "owner"];
+  if (parts.length === 3 && parts[1] === "content" && method === "PUT") return ["creator"];
   if (parts.length === 2 && parts[1] === "content" && method === "POST") return ["creator"];
   if (parts.length === 4 && parts[1] === "content" && ["rights", "media-evidence", "review-evidence"].includes(parts[3]) && method === "PUT") return ["reviewer"];
   if (parts.length === 4 && parts[1] === "content" && parts[3] === "submit-review" && method === "POST") return ["creator"];
@@ -359,11 +360,62 @@ async function handlePublisherApi(request, env) {
         apiFirst(env, "SELECT * FROM media_rights WHERE media_sha256 = ?", [item.media_sha256]),
         apiFirst(env, "SELECT * FROM media_evidence WHERE media_sha256 = ?", [item.media_sha256]),
         apiFirst(env, "SELECT * FROM review_evidence WHERE content_id = ? AND content_sha256 = ?", [item.id, item.media_sha256]),
-        apiAll(env, "SELECT id, reviewer, decision, content_sha256, created_at FROM approvals WHERE content_id = ? ORDER BY created_at DESC", [item.id]),
+        apiAll(env, "SELECT id, reviewer, decision, content_sha256, caption_sha256, created_at FROM approvals WHERE content_id = ? ORDER BY created_at DESC, rowid DESC", [item.id]),
         apiAll(env, "SELECT platform, account_id, platform_media_id, published_at, status FROM content_targets WHERE content_id = ?", [item.id]),
         apiAll(env, "SELECT id, platform, account_id, idempotency_key, state, caption_sha256, media_sha256, provider_phase, platform_post_id, started_at, finished_at, error_code FROM publication_attempts WHERE content_id = ? ORDER BY started_at DESC", [item.id])
       ]);
       return json({ ok: true, item, rights, evidence, review_evidence: reviewEvidence, approvals, targets, attempts });
+    }
+
+    if (parts.length === 3 && parts[1] === "content" && method === "PUT") {
+      const item = await apiFirst(env, "SELECT * FROM content_items WHERE id = ?", [parts[2]]);
+      if (!item) return json({ ok: false, error: "content_not_found" }, 404);
+      const creator = await getDraftCreator(env, item.id);
+      if (!creator || creator !== principal.actor) return json({ ok: false, error: "original_creator_required" }, 403);
+      if (["publishing", "published"].includes(item.status)) {
+        return json({ ok: false, error: "content_locked_after_publication_starts" }, 409);
+      }
+      const activeAttempt = await apiFirst(env,
+        "SELECT id, state FROM publication_attempts WHERE content_id = ? AND state IN ('reserved','ambiguous','confirmed') LIMIT 1",
+        [item.id]);
+      if (activeAttempt) return json({ ok: false, error: "publication_attempt_requires_reconciliation" }, 409);
+
+      const mediaHash = typeof body.media_sha256 === "string" ? body.media_sha256.toLowerCase() : "";
+      if (![ "feed_post", "reel" ].includes(body.content_type) ||
+          typeof body.caption !== "string" || !body.caption.trim() || body.caption.length > 10000 ||
+          !safePublicHttps(body.media_url) || !API_HASH.test(mediaHash)) {
+        return json({ ok: false, error: "invalid_content_record" }, 400);
+      }
+      const captionHash = await sha256Hex(new TextEncoder().encode(body.caption));
+      const oldCaptionHash = await sha256Hex(new TextEncoder().encode(item.caption));
+      if (item.caption_sha256 !== oldCaptionHash) {
+        return json({ ok: false, error: "stored_content_hash_integrity_conflict" }, 409);
+      }
+      if (item.content_type === body.content_type && item.caption === body.caption &&
+          item.media_url === body.media_url && item.media_sha256 === mediaHash) {
+        return json({ ok: true, content_id: item.id, status: item.status, idempotent_replay: true,
+          caption_sha256: captionHash, media_sha256: mediaHash });
+      }
+
+      const eventId = crypto.randomUUID();
+      const results = await apiBatch(env, [
+        apiStatement(env, "UPDATE content_items SET content_type = ?, caption = ?, media_url = ?, media_sha256 = ?, caption_sha256 = ?, status = 'draft', scheduled_at = NULL, updated_at = ? WHERE id = ? AND status = ? AND caption_sha256 = ? AND media_sha256 = ? AND NOT EXISTS (SELECT 1 FROM publication_attempts p WHERE p.content_id = content_items.id AND p.state IN ('reserved','ambiguous','confirmed'))",
+          [body.content_type, body.caption, body.media_url, mediaHash, captionHash, timestamp,
+            item.id, item.status, oldCaptionHash, item.media_sha256]),
+        apiStatement(env, "DELETE FROM review_evidence WHERE content_id = ? AND changes() = 1", [item.id]),
+        apiStatement(env, "INSERT INTO audit_events (id, event_type, content_id, actor, details_json, created_at) SELECT ?, 'content.edited', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM content_items WHERE id = ? AND status = 'draft' AND updated_at = ? AND caption_sha256 = ? AND media_sha256 = ?)",
+          [eventId, item.id, principal.actor,
+            JSON.stringify({ previous_caption_sha256: oldCaptionHash, caption_sha256: captionHash,
+              previous_media_sha256: item.media_sha256, media_sha256: mediaHash }),
+            timestamp, item.id, timestamp, captionHash, mediaHash])
+      ]);
+      if (results[0]?.meta?.changes !== 1 || results[2]?.meta?.changes !== 1) {
+        return json({ ok: false, error: "content_edit_state_conflict" }, 409);
+      }
+      // Approval rows are retained as immutable history. A changed hash and draft
+      // status make every prior approval unusable until fresh review and approval.
+      return json({ ok: true, content_id: item.id, status: "draft",
+        caption_sha256: captionHash, media_sha256: mediaHash });
     }
 
     if (parts.length === 4 && parts[1] === "content" && parts[3] === "rights" && method === "PUT") {

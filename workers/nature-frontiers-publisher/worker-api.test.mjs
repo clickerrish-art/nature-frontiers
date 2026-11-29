@@ -485,14 +485,117 @@ const expiredRights = await call("/api/content/expired-rights-001/rights", "PUT"
 }, "reviewer");
 assert.equal(expiredRights.status, 400);
 
+const expiredRights = await call("/api/content/expired-rights-001/rights", "PUT", {
+  media_sha256: "b".repeat(64), rights_status: "licensed", rights_holder: "Creator",
+  source_url: "https://www.pexels.com/video/example/", license_reference: "Pexels License",
+  verified_by: "forged-body-reviewer", verified_at: "2020-01-01T00:00:00.000Z",
+  expires_at: "2020-01-02T00:00:00.000Z"
+}, "reviewer");
+assert.equal(expiredRights.status, 400);
+
+// Content edits are creator-only, hash-bound and invalidate prior review/approval.
+const editOriginalMediaHash = "9".repeat(64);
+const editOriginalCaption = "Original editable caption. Footage: Creator via Pexels.";
+const editOriginalCaptionHash = createHash("sha256").update(editOriginalCaption).digest("hex");
+assert.equal((await call("/api/content", "POST", {
+  id: "editable-content-001", content_type: "feed_post", caption: editOriginalCaption,
+  media_url: "https://cdn.example.org/editable-original.jpg", media_sha256: editOriginalMediaHash
+})).status, 201);
+assert.equal((await call("/api/content/editable-content-001/rights", "PUT", {
+  media_sha256: editOriginalMediaHash, rights_status: "licensed", rights_holder: "Creator",
+  source_url: "https://www.pexels.com/video/example/", license_reference: "Pexels License"
+}, "reviewer")).status, 200);
+assert.equal((await call("/api/content/editable-content-001/media-evidence", "PUT", {
+  media_sha256: editOriginalMediaHash, media_origin: "licensed_stock", stock_footage_used: true,
+  synthetic_visuals: false, ai_generated_video: false, source_creator: "Creator",
+  license_name: "Pexels License", license_evidence_url: "https://www.pexels.com/license/",
+  provenance_review_passed: true, provenance_reviewer: "ignored",
+  on_screen_disclosure_text: "Licensed stock footage — illustrative.",
+  on_screen_disclosure_media_sha256: editOriginalMediaHash, caption_attribution: "Footage: Creator via Pexels."
+}, "reviewer")).status, 200);
+assert.equal((await call("/api/content/editable-content-001/review-evidence", "PUT", {
+  ...reviewBody, content_sha256: editOriginalMediaHash, caption_sha256: editOriginalCaptionHash
+}, "reviewer")).status, 200);
+assert.equal((await call("/api/content/editable-content-001/submit-review", "POST", {})).status, 200);
+assert.equal((await call("/api/content/editable-content-001/approval", "POST", {
+  decision: "approved", content_sha256: editOriginalMediaHash, caption_sha256: editOriginalCaptionHash
+}, "reviewer")).status, 200);
+
+const deniedEdit = await call("/api/content/editable-content-001", "PUT", {
+  content_type: "feed_post", caption: "forged edit", media_url: "https://cdn.example.org/forged.jpg",
+  media_sha256: "7".repeat(64)
+}, "reviewer");
+assert.equal(deniedEdit.status, 403);
+const editedCaption = "Updated editable caption. Footage: Creator via Pexels.";
+const editedCaptionHash = createHash("sha256").update(editedCaption).digest("hex");
+const editedMediaHash = "8".repeat(64);
+const edited = await call("/api/content/editable-content-001", "PUT", {
+  content_type: "reel", caption: editedCaption,
+  media_url: "https://cdn.example.org/editable-updated.mp4", media_sha256: editedMediaHash
+}, "creator");
+assert.equal(edited.status, 200);
+const editedStateResponse = await call("/api/content/editable-content-001", "GET");
+const editedState = await editedStateResponse.json();
+assert.equal(editedState.item.status, "draft");
+assert.equal(editedState.item.caption, editedCaption);
+assert.equal(editedState.item.caption_sha256, editedCaptionHash);
+assert.equal(editedState.item.media_sha256, editedMediaHash);
+assert.equal(editedState.rights, null, "new media hashes must not inherit old rights records");
+assert.equal(editedState.evidence, null, "new media hashes must not inherit old provenance evidence");
+assert.equal(editedState.review_evidence, null, "content edits must invalidate prior review evidence");
+assert.equal(editedState.approvals.length, 1, "old approvals remain as immutable audit history");
+assert.equal(editedState.approvals[0].caption_sha256, editOriginalCaptionHash);
+assert.ok(database.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE content_id = ? AND event_type = 'content.edited'").get("editable-content-001").count === 1);
+const staleApprovalReservation = await call("/api/publication-reservations", "POST", {
+  content_id: "editable-content-001", platform: "facebook", account_id: "1431329126735709",
+  idempotency_key: "editable-stale-approval-001", media_sha256: editedMediaHash,
+  caption_sha256: editedCaptionHash
+}, "publisher");
+assert.equal(staleApprovalReservation.status, 409, "an edit must not be publishable under its previous approval");
+
+assert.equal((await call("/api/content/editable-content-001/rights", "PUT", {
+  media_sha256: editedMediaHash, rights_status: "licensed", rights_holder: "Creator",
+  source_url: "https://www.pexels.com/video/example/", license_reference: "Pexels License"
+}, "reviewer")).status, 200);
+assert.equal((await call("/api/content/editable-content-001/media-evidence", "PUT", {
+  media_sha256: editedMediaHash, media_origin: "licensed_stock", stock_footage_used: true,
+  synthetic_visuals: false, ai_generated_video: false, source_creator: "Creator",
+  license_name: "Pexels License", license_evidence_url: "https://www.pexels.com/license/",
+  provenance_review_passed: true, provenance_reviewer: "ignored",
+  on_screen_disclosure_text: "Licensed stock footage — illustrative.",
+  on_screen_disclosure_media_sha256: editedMediaHash, caption_attribution: "Footage: Creator via Pexels."
+}, "reviewer")).status, 200);
+const editedReviewBody = { ...reviewBody, content_sha256: editedMediaHash, caption_sha256: editedCaptionHash };
+assert.equal((await call("/api/content/editable-content-001/review-evidence", "PUT", editedReviewBody, "reviewer")).status, 200);
+assert.equal((await call("/api/content/editable-content-001/submit-review", "POST", {})).status, 200);
+assert.equal((await call("/api/content/editable-content-001/approval", "POST", {
+  decision: "approved", content_sha256: editedMediaHash, caption_sha256: editedCaptionHash
+}, "reviewer")).status, 200);
+const revokedRights = await call("/api/content/editable-content-001/rights", "PUT", {
+  media_sha256: editedMediaHash, rights_status: "rejected"
+}, "reviewer");
+assert.equal(revokedRights.status, 200);
+const revokedState = await (await call("/api/content/editable-content-001", "GET")).json();
+assert.equal(revokedState.item.status, "held");
+assert.equal(revokedState.rights.rights_status, "rejected");
+assert.equal(revokedState.evidence, null);
+assert.equal(revokedState.review_evidence, null);
+const revokedReservation = await call("/api/publication-reservations", "POST", {
+  content_id: "editable-content-001", platform: "facebook", account_id: "1431329126735709",
+  idempotency_key: "editable-revoked-rights-001", media_sha256: editedMediaHash,
+  caption_sha256: editedCaptionHash
+}, "publisher");
+assert.equal(revokedReservation.status, 409, "revoked rights must prevent a new reservation");
+
 const list = await call("/api/content", "GET");
 assert.equal(list.status, 200);
 const listJson = await list.json();
-assert.equal(listJson.items.length, 4);
+assert.equal(listJson.items.length, 5);
 
 const counts = database.prepare("SELECT event_type, COUNT(*) AS count FROM audit_events GROUP BY event_type ORDER BY event_type").all();
 assert.ok(counts.some((row) => row.event_type === "publication.confirmed" && row.count === 2), "Facebook and Instagram confirmations must each be audited exactly once");
 assert.equal(database.prepare("SELECT COUNT(*) AS count FROM publication_attempts").get().count, 2);
+assert.equal(database.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE event_type = 'content.edited'").get().count, 1);
 
 console.log("PASS: authenticated D1 content, rights, exact-hash approval, fail-closed reservation, target identity, idempotency, ambiguous reconciliation and audit persistence");
 database.close();
