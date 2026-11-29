@@ -293,3 +293,61 @@ This entry supersedes the earlier Gate 5 next action. It records the actual resu
 ### Next exact action
 
 Before any edit, reverify branch/PR head and fetch current blobs. Diagnose why Wrangler 4.169.0 reports zero migrations even though the seven source files exist. Determine whether the config is loaded, the resolved migrations directory, whether `--persist-to` is honored by the D1 migration commands, and what the list command actually returns. Add a regression check for the discovered cause, commit only to `codex/nf-durable-publisher-api`, then wait for and inspect the new exact-head workflow. Do not run steps 15–22 manually around the failed workflow gate and do not weaken the assertion.
+
+
+## 2026-11-30 — exact-head Worker validation PASS; migration-ledger correction verified
+
+This entry supersedes the preceding Gate 5 failure status for commit `4bce6a83bd558a65c6cb8e7eb54aa11ea2428c43`. The prior failure remains historical evidence; the corrective test was verified without weakening the migration assertion.
+
+### Exact source and workflow evidence
+
+- Repository: `clickerrish-art/nature-frontiers`.
+- Branch: `codex/nf-durable-publisher-api`.
+- Exact tested source SHA: `a22c146641b73a1d5cf98e9f1f4067d625c20223`.
+- Commit: `test: verify applied D1 migrations from local ledger`.
+- Worker validation run `46316839275`, job `worker-and-platform-safety`, job ID `141515551729`: **SUCCESS**. The job log confirms checkout of the exact SHA above. Steps 1–22 all completed successfully; no downstream step was skipped.
+- Companion PR-triggered Worker validation run `46316842813` was also associated with this commit and progressed through the same test sequence; the designated run `46316839275` is the recorded acceptance run for this cycle.
+
+### Exact step results
+
+| Step | Status | Evidence |
+|---|---|---|
+| 1–11 | PASS | Setup, catalogue, migration/D1 contracts, syntax, mocked durable adapters, Phase 1 recovery tests and zero-cost FFmpeg installation. |
+| 12 — exact-source durable lifecycle against disposable local D1 | PASS | 19-migration local lifecycle; migration hashes, failure atomicity/replay, health, authenticated access, exact-hash approval, scheduling planner, owner-scoped listing, persistent idempotency, concurrent claim (one winner/one conflict), batch rollback, owner-only release, lease reaping, ambiguous recovery, append-only audit sequence, expiry/supersession boundaries and restart persistence. |
+| 13 — publisher migration schema and failed-upgrade rollback | PASS | Migration order, legacy-row preservation, exact-hash upgrade boundary, tables, columns, indexes, foreign keys, CHECK constraints and atomic rollback. |
+| 14 — publisher API against disposable Wrangler local D1 | PASS | Seven expected migrations discovered before apply; applied `d1_migrations` ledger queried directly and verified; Worker health and required schema passed; invalid bearer failed closed. |
+| 15 — health, media and signed Meta webhook routes | PASS | Health/media routes and webhook challenge, HMAC, schema, bounded body, idempotent D1 persistence and fail-closed acknowledgement tests. |
+| 16 — SQLite-backed content, rights, approvals and durable reservation API | PASS | Authenticated content, rights, exact-hash approval, fail-closed reservation, target identity, idempotency, ambiguous reconciliation and audit persistence. |
+| 17 — Meta webhook verifier | PASS | 7/7 tests. |
+| 18 — Instagram API and campaign gates | PASS | Instagram API 11/11; campaign/safety 42/42. All provider calls mocked; no Instagram request sent. |
+| 19 — Instagram media and read-only readiness contracts | PASS | Media preflight 5/5; read-only readiness 5/5. Meta calls mocked; no publish endpoint called. |
+| 20 — cross-platform prepublish gate | PASS | 12/12 tests. |
+| 21 — fail-closed publishing controls | PASS | Emergency-stop, feature-branch, Facebook opt-in, approval and offline-only safety assertions passed. |
+| 22 — credential exposure guard | PASS | Confirmed no publisher or Meta credentials exposed to this CI job. |
+
+### Step 12 and Step 14 log details
+
+- Step 12 used Wrangler local D1 only. The integration reported 19 migration hashes, migration failure atomicity and replay, scheduler planning, idempotency, concurrent claims, owner release, lease recovery, ambiguous reconciliation, append-only history, expiry boundaries and restart persistence.
+- FFmpeg fully decoded PNG, JPEG and H.264 MP4 fixtures. Facebook feed/Reel and Instagram feed/Reel media preparation each returned HTTP 200 with exact SHA-256. Corrupt media was rejected; missing private media returned 404; mismatched media hashes returned 409. All cases reported `providerMutation=false`; the dispatch route returned 404.
+- Step 14 log summary: `migrationSet=7`, `migrationLedger=PASS`, `workerHealth=PASS`, `requiredSchema=PASS`, `publishingEnabled=false`, `dryRun=true`, `emergencyStop=true`, `unauthenticatedApi=FAIL_CLOSED`, `remoteD1=false`, `remoteR2=false`, `metaCredentials=false`, `providerMutation=false`.
+- The corrective migration check now distinguishes Wrangler's pending-file list from the applied D1 ledger. The previous assertion against the post-apply pending list was the test defect; the corrected assertion checks the actual `d1_migrations` rows. This exact-head result proves the correction.
+
+### Companion workflow evidence
+
+- Offline media handoff run `46316842743`: PASS.
+- Meta OAuth scope-isolation run `46316842774`: PASS.
+- Gated publishing run `46316842834`: safety job PASS; offline Facebook and Instagram contract jobs PASS. Live Facebook Page adapter, live Instagram publisher and Unified Login SUAT were SKIPPED, not PASS.
+- No deployment, remote D1/R2 access or mutation, Cron activation, Meta provider request or publication occurred.
+
+### Gate status and next pointer
+
+- CI steps 1–22 on source SHA `a22c146641b73a1d5cf98e9f1f4067d625c20223`: **PASS**.
+- Publisher Worker Wrangler local-D1 bootstrap, seven-migration ledger, health and API authentication: **PASS — isolated local D1**.
+- Durable lifecycle, schema/rollback, webhook, content/rights/approval/reservation and offline platform contracts: **PASS for the tests executed**. This does not establish live Meta provider behavior or production operation.
+- External platform verification: **BLOCKED / NOT TESTED LIVE**. Live Page/Instagram identity, actual provider permissions, upload/publish and SUAT remain unverified or skipped.
+- Cloudflare deployment/remote migration provenance: **BLOCKED**; deployment and remote D1/R2 operations remain prohibited.
+- Dashboard browser E2E, disposable backup/restore and operational monitoring/runbooks: **NOT TESTED**.
+- Campaign-specific owner-approved media, rights and exact approvals: **BLOCKED** until supplied and reviewed.
+- PR #30 remains required to stay OPEN, DRAFT and UNMERGED; `main` remains untouched.
+
+**Single next-gate pointer — Gate 2: integrated publisher state audit.** Inspect all active Facebook and Instagram call paths and their D1 adapter call sites; verify rights revocation/expiry, review and approval invalidation, exact target/content/hash binding, idempotency, concurrent reservations, D1 write failures, ambiguous outcomes, audit completeness and restart behavior. Confirm no active GitHub-JSON fallback can authorize or resume a publication when D1 is unavailable. Add only missing regression coverage and the smallest required implementation change. Do not repeat completed CI steps 1–22 unless a relevant source change invalidates their evidence.
