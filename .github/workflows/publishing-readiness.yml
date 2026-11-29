@@ -178,12 +178,6 @@ jobs:
       - name: Verify Unified Login SUAT using read-only Meta GET requests
         env:
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
-          NATURE_FRONTIERS_PUBLISHER_API_URL: ${{ vars.NATURE_FRONTIERS_PUBLISHER_API_URL }}
-          NATURE_FRONTIERS_CONTENT_ID: ${{ vars.NATURE_FRONTIERS_CONTENT_ID }}
-          PUBLISHER_DISPATCH_SECRET: ${{ secrets.PUBLISHER_DISPATCH_SECRET }}
-          PUBLISHER_DISPATCH_ID: ${{ vars.PUBLISHER_DISPATCH_ID }}
-          PUBLISHER_OWNER_SECRET: ${{ secrets.PUBLISHER_OWNER_SECRET }}
-          PUBLISHER_OWNER_ID: ${{ vars.PUBLISHER_OWNER_ID }}
           INSTAGRAM_USER_ID: ${{ vars.INSTAGRAM_USER_ID || '17841413164146618' }}
           META_GRAPH_API_VERSION: ${{ vars.META_GRAPH_API_VERSION || 'v27.0' }}
         run: node scripts/check-instagram-live-readiness.mjs
@@ -210,6 +204,12 @@ jobs:
           INSTAGRAM_USER_ID: ${{ vars.INSTAGRAM_USER_ID || '17841413164146618' }}
           INSTAGRAM_MEDIA_BASE_URL: ${{ format('https://raw.githubusercontent.com/{0}/{1}/media/instagram/', github.repository, github.sha) }}
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          NATURE_FRONTIERS_PUBLISHER_API_URL: ${{ vars.NATURE_FRONTIERS_PUBLISHER_API_URL }}
+          NATURE_FRONTIERS_CONTENT_ID: ${{ vars.NATURE_FRONTIERS_CONTENT_ID }}
+          PUBLISHER_DISPATCH_SECRET: ${{ secrets.PUBLISHER_DISPATCH_SECRET }}
+          PUBLISHER_DISPATCH_ID: ${{ vars.PUBLISHER_DISPATCH_ID }}
+          PUBLISHER_OWNER_SECRET: ${{ secrets.PUBLISHER_OWNER_SECRET }}
+          PUBLISHER_OWNER_ID: ${{ vars.PUBLISHER_OWNER_ID }}
           META_GRAPH_API_VERSION: ${{ vars.META_GRAPH_API_VERSION || 'v27.0' }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
