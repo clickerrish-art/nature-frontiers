@@ -414,7 +414,7 @@ const listJson = await list.json();
 assert.equal(listJson.items.length, 4);
 
 const counts = database.prepare("SELECT event_type, COUNT(*) AS count FROM audit_events GROUP BY event_type ORDER BY event_type").all();
-assert.ok(counts.some((row) => row.event_type === "publication.confirmed" && row.count === 1));
+assert.ok(counts.some((row) => row.event_type === "publication.confirmed" && row.count === 2), "Facebook and Instagram confirmations must each be audited exactly once");
 assert.equal(database.prepare("SELECT COUNT(*) AS count FROM publication_attempts").get().count, 2);
 
 console.log("PASS: authenticated D1 content, rights, exact-hash approval, fail-closed reservation, target identity, idempotency, ambiguous reconciliation and audit persistence");
