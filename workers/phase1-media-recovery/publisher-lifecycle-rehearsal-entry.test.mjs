@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import publisher from "./publisher-lifecycle-rehearsal-entry.js";
+import mediaRehearsal from "./publisher-media-rehearsal-entry.js";
+import mediaWorker from "../phase1-media-worker/worker.js";
 
 const request=(path,method="GET",headers={})=>new Request("https://publisher-rehearsal.example"+path,{method,headers});
 const ownerToken="test-owner-token-that-is-long-enough-for-authentication";
 const noReadDb={prepare(){throw new Error("database must not be touched by this test");}};
+
+test("isolated publisher and media entrypoints expose fetch only",()=>{
+  for (const entrypoint of [mediaRehearsal, mediaWorker]) {
+    assert.equal(typeof entrypoint.fetch,"function");
+    assert.equal(entrypoint.scheduled,undefined);
+    assert.equal(entrypoint.queue,undefined);
+  }
+});
 
 test("lifecycle rehearsal entrypoint exposes fetch only",()=>{
   assert.equal(typeof publisher.fetch,"function");
