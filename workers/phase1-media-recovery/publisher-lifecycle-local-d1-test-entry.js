@@ -35,6 +35,28 @@ const localImageDecoder=async blob=>{
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
+  if(url.pathname==="/__local_test/media-fixtures"&&request.method==="POST"){
+   if(env.NF_PUBLISHER_LOCAL_D1_TESTS!=="true"||!env.DB)return json({error:"Local media fixture route is disabled"},404);
+   const header=request.headers.get("Authorization")||"",provided=header.startsWith("Bearer ")?header.slice(7):"";
+   if(!env.NF_PUBLISHER_REHEARSAL_OWNER_TOKEN||!equal(provided,env.NF_PUBLISHER_REHEARSAL_OWNER_TOKEN))return json({error:"Owner authentication required"},401);
+   const length=Number(request.headers.get("Content-Length")||0);
+   if(length>8*1024*1024)return json({error:"Fixture payload is too large"},413);
+   let input;try{input=await request.json()}catch{return json({error:"Invalid JSON"},400)}
+   if(!Array.isArray(input.fixtures)||input.fixtures.length!==4)return json({error:"Exactly four real media fixtures are required"},400);
+   const allowed=new Map(baseFixtures.map(item=>[item.key,item.mimeType]));
+   const loaded=[];
+   for(const fixture of input.fixtures){
+    if(!fixture||!allowed.has(fixture.key)||allowed.get(fixture.key)!==fixture.mimeType||typeof fixture.base64!=="string"||fixture.base64.length>6*1024*1024||!/^[a-f0-9]{64}$/.test(fixture.sha256||""))return json({error:"Fixture key, MIME type, base64 or SHA-256 is invalid"},400);
+    let bytes;try{const raw=atob(fixture.base64);bytes=Uint8Array.from(raw,char=>char.charCodeAt(0));}catch{return json({error:"Fixture base64 is invalid"},400)}
+    const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+    const actual=[...digest].map(value=>value.toString(16).padStart(2,"0")).join("");
+    if(actual!==fixture.sha256)return json({error:"Fixture SHA-256 mismatch"},409);
+    fixtureObjects.set(fixture.key,bytes);
+    loaded.push({key:fixture.key,mimeType:fixture.mimeType,byteLength:bytes.byteLength,sha256:actual});
+   }
+   if(new Set(loaded.map(item=>item.key)).size!==4)return json({error:"Duplicate fixture keys are not allowed"},400);
+   return json({loaded,providerMutation:false});
+  }
   if(url.pathname==="/__local_test/d1-batch-rollback"&&request.method==="POST"){
    if(env.NF_PUBLISHER_LOCAL_D1_TESTS!=="true"||!env.DB)return json({error:"Local D1 test route is disabled"},404);
    const header=request.headers.get("Authorization")||"",provided=header.startsWith("Bearer ")?header.slice(7):"";
