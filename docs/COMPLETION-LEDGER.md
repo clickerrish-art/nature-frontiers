@@ -89,3 +89,31 @@ This section supersedes the earlier "Next exact action" above. Historical record
 ### Next exact action
 
 Inspect the durable publisher Worker validation workflow triggered by the final ledger commit. Verify the deterministic two-owner recovery test on that exact HEAD, including both HTTP statuses, final attempt state, remote ID and single audit row. Capture exact run/job/step evidence; if it fails, diagnose from logs, fix the root cause and add regression coverage before rerunning.
+
+
+## 2026-11-29 — run 46310779052 completed; step 15 verified
+
+### Exact run evidence
+
+- Workflow: `Nature Frontiers durable publisher Worker validation`.
+- Run ID: `46310779052`; run number 686.
+- Checked-out commit: `43e6f244312eb2a93874aefed053a400194a70e7`.
+- Job: `worker-and-platform-safety`; job ID `141496510563`; conclusion SUCCESS.
+- Steps 4–21 all completed with SUCCESS, including steps 12–20.
+- Step 12: `node workers/phase1-media-recovery/publisher-lifecycle-local-d1.integration.mjs` — PASS. Log at 2026-11-29T21:14:46.730Z reported disposable local D1, 19 migration hashes, rollback/replay, concurrency and batch rollback, owner recovery, lease reaping, approval/rights expiry boundaries, worker restart persistence, four-format real-media decode and Facebook/Instagram feed/Reel adapter matrix. All format cases reported `providerMutation:false`; missing object returned 404 and mismatched hash 409.
+- Step 13: `npm run test:publisher-schema` — PASS. Log at 21:14:48.037Z confirms migration order, legacy-row preservation, exact-hash upgrade boundary, tables, columns, indexes, foreign keys, CHECK constraints and atomic failed-upgrade rollback.
+- Step 14: `node workers/nature-frontiers-publisher/worker.test.mjs` — PASS. Log at 21:14:48.119Z confirms health/media routes and Meta webhook challenge, HMAC, schema, bounded body, minimal idempotent D1 persistence and fail-closed acknowledgements.
+- **Step 15: `node workers/nature-frontiers-publisher/worker-api.test.mjs` — PASS.** Log at 21:14:48.215Z: authenticated D1 content, rights, exact-hash approval, fail-closed reservation, target identity, idempotency, ambiguous reconciliation and audit persistence.
+- Steps 16–20 also passed: Meta webhook verifier (7/7); Instagram API client (11/11); Instagram campaign/safety (39/39); Instagram media preflight (5/5); read-only Instagram readiness (5/5); prepublish gate (12/12); publishing safety; and no live credentials exposed to CI.
+- Run result is PASS for this exact SHA only. It does not prove newer source commits.
+
+### Post-run regression hardening
+
+- Commit `92b8dcff44199463678d23a0a40749445a72aae6` fixes a nondeterministic assertion in the concurrent-owner recovery test: the final content-target read-back now compares the persisted remote media ID with `igRecoveryWinnerRemoteId`, rather than assuming owner one always wins. This preserves the concurrency test's one-winner/one-conflict assertion and correctly validates either legal winner.
+- The correction was made after run `46310779052` completed. Therefore that run does NOT test commit `92b8dcf...`.
+- PR #30 remains OPEN, DRAFT, UNMERGED; base `codex/instagram-unified-login-setup`.
+- Exact-head Worker validation run `46311088614` is now running for commit `92b8dcff44199463678d23a0a40749445a72aae6`. Gate 1 remains NOT_TESTED for the latest HEAD until the deterministic two-owner test passes in that run.
+
+### Updated next action
+
+Inspect run `46311088614`, especially job `worker-and-platform-safety` and step 15. Confirm the deterministic two-owner barrier, exactly one HTTP 200 and one HTTP 409, persisted winning media ID, and exactly one winner-attributed audit row. Record its exact job/step evidence before progressing.
