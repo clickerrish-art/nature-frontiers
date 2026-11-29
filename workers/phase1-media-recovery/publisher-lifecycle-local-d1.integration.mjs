@@ -156,6 +156,9 @@ try{
  const duplicate=await call("/api/publisher/jobs",{scheduleSlotId:slot});
  assert.equal(duplicate.status,200);assert.equal(duplicate.data.jobId,jobId);assert.equal(duplicate.data.idempotent,true);
  const approved=await call("/api/publisher/jobs/"+jobId+"/approve",{expectedHash:payloadSha256});assert.equal(approved.status,200,JSON.stringify(approved.data));
+ const currentApprovalMediaJoin=runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",
+  "SELECT CASE WHEN COUNT(*)=1 THEN 'CURRENT_APPROVAL_MEDIA_JOIN_OK' ELSE 'CURRENT_APPROVAL_MEDIA_JOIN_BAD' END AS result FROM publisher_jobs j JOIN approval_receipts ar ON ar.id=j.approval_receipt_id AND ar.content_id=j.content_id AND ar.platform=j.platform AND ar.decision='approved' AND ar.payload_sha256=j.source_payload_sha256 AND ar.rights_evidence_sha256=j.rights_evidence_sha256 AND ar.revoked_at IS NULL AND (ar.expires_at IS NULL OR ar.expires_at>CURRENT_TIMESTAMP) JOIN content_items ci ON ci.id=j.content_id JOIN media_assets ma ON ma.media_sha256=ci.media_sha256 JOIN media_rights_evidence mre ON mre.media_sha256=ma.media_sha256 AND mre.evidence_sha256=j.rights_evidence_sha256 WHERE j.id="+literal(jobId)]);
+ assert.match(currentApprovalMediaJoin,/CURRENT_APPROVAL_MEDIA_JOIN_OK/,"temporary media delivery's exact current-approval and rights join must execute against real local SQLite/D1");
  const prepareWithoutR2=await call("/api/publisher/jobs/"+jobId+"/prepare",{expectedHash:payloadSha256});assert.equal(prepareWithoutR2.status,503,JSON.stringify(prepareWithoutR2.data));
  const dispatchRoute=await call("/api/publisher/jobs/"+jobId+"/dispatch",{expectedHash:payloadSha256});assert.equal(dispatchRoute.status,404);
  const invalidWorker=await call("/api/publisher/jobs/"+jobId+"/claim",{expectedHash:payloadSha256,workerId:"x"});assert.equal(invalidWorker.status,400);
