@@ -345,17 +345,44 @@ assert.equal((await call("/api/content/ig-crocodile-reel-001/submit-review", "PO
 assert.equal((await call("/api/content/ig-crocodile-reel-001/approval", "POST", {
   decision: "approved", content_sha256: igMediaHash, caption_sha256: igCaptionHash
 }, "reviewer")).status, 200);
-const igReservation = await call("/api/publication-reservations", "POST", {
+const igReservationBody = {
   content_id: "ig-crocodile-reel-001", platform: "instagram", account_id: "17841413164146618",
   idempotency_key: "reservation-instagram-crocodile-001",
   media_sha256: igMediaHash, caption_sha256: igCaptionHash
-}, "publisher");
-assert.equal(igReservation.status, 201);
+};
+const igRaceBody = { ...igReservationBody, idempotency_key: "reservation-instagram-crocodile-race-002" };
+const [igReservation, igCompetingReservation] = await Promise.all([
+  call("/api/publication-reservations", "POST", igReservationBody, "publisher"),
+  call("/api/publication-reservations", "POST", igRaceBody, "publisher")
+]);
+assert.deepEqual([igReservation.status, igCompetingReservation.status].sort(), [201, 409],
+  "concurrent Instagram requests must produce exactly one durable reservation");
+const igWinnerResponse = igReservation.status === 201 ? igReservation : igCompetingReservation;
+const igWinnerBody = igReservation.status === 201 ? igReservationBody : igRaceBody;
+const igReservationJson = await igWinnerResponse.json();
+assert.equal(igReservationJson.state, "reserved");
+const igReplay = await call("/api/publication-reservations", "POST", igWinnerBody, "publisher");
+assert.equal(igReplay.status, 200);
+assert.equal((await igReplay.json()).reservation_id, igReservationJson.reservation_id);
 const igState = await call("/api/content/ig-crocodile-reel-001", "GET");
 const igStateJson = await igState.json();
 assert.equal(igStateJson.targets[0].platform, "instagram");
 assert.equal(igStateJson.targets[0].account_id, "17841413164146618");
 assert.equal(igStateJson.attempts[0].platform, "instagram");
+const igAmbiguous = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/reconcile", "POST", {
+  outcome: "ambiguous", error_code: "INSTAGRAM_REMOTE_TIMEOUT"
+}, "owner");
+assert.equal(igAmbiguous.status, 200);
+const igHeld = await call("/api/content/ig-crocodile-reel-001", "GET");
+assert.equal((await igHeld.json()).item.status, "held");
+const igConfirmed = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/reconcile", "POST", {
+  outcome: "confirmed", platform_post_id: "instagram-media-123"
+}, "owner");
+assert.equal(igConfirmed.status, 200);
+const igPublished = await call("/api/content/ig-crocodile-reel-001", "GET");
+const igPublishedJson = await igPublished.json();
+assert.equal(igPublishedJson.item.status, "published");
+assert.equal(igPublishedJson.targets[0].platform_media_id, "instagram-media-123");
 
 const expiredCaption = "Expired licence test.";
 const expiredCaptionHash = createHash("sha256").update(expiredCaption).digest("hex");
