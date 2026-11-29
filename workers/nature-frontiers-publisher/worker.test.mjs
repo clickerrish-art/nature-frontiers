@@ -5,10 +5,19 @@ import worker from "./worker.js";
 const assetBytes = Buffer.from("jpeg-bytes");
 const hash = createHash("sha256").update(assetBytes).digest("hex");
 const makeRequest = (path, method = "GET", init = {}) => new Request(`https://publisher.example${path}`, { method, ...init });
+const allTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events"];
+const schemaColumns = {
+  content_items: ["caption_sha256"],
+  approvals: ["caption_sha256"],
+  review_evidence: ["caption_sha256"],
+  publication_attempts: ["caption_sha256", "media_sha256", "account_id"]
+};
 const env = {
   DB: { prepare: (sql) => ({ all: async () => {
-    assert.match(sql, /meta_webhook_events/);
-    return { results: ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events"].map((name) => ({ name })) };
+    if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
+    const table = sql.match(/^PRAGMA table_info\((\w+)\)$/)?.[1];
+    assert.ok(table, "health may inspect only known required schema tables");
+    return { results: (schemaColumns[table] || []).map((name) => ({ name })) };
   } }) },
   ASSETS: { fetch: async (request) => {
     assert.equal(request.method, "GET", "the Worker must fetch complete bytes to verify the hash, including for HEAD requests");
@@ -27,6 +36,15 @@ assert.equal(healthBody.dryRun, true);
 assert.equal(healthBody.emergencyStop, true);
 const incompleteHealth = await worker.fetch(makeRequest("/health"), { ...env, DB: { prepare: () => ({ all: async () => ({ results: [{ name: "meta_webhook_events" }] }) }) } });
 assert.equal(incompleteHealth.status, 503);
+const missingCaptionColumnHealth = await worker.fetch(makeRequest("/health"), {
+  ...env,
+  DB: { prepare: (sql) => ({ all: async () => {
+    if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
+    const table = sql.match(/^PRAGMA table_info\((\w+)\)$/)?.[1];
+    return { results: (schemaColumns[table] || []).filter((name) => !(table === "review_evidence" && name === "caption_sha256")).map((name) => ({ name })) };
+  } }) }
+});
+assert.equal(missingCaptionColumnHealth.status, 503);
 const incompleteHealthBody = await incompleteHealth.json();
 assert.equal(incompleteHealthBody.status, "degraded");
 assert.equal(incompleteHealthBody.database, "schema_incomplete");
