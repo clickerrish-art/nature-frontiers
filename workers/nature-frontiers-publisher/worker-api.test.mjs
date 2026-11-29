@@ -287,6 +287,50 @@ const conflictingConfirmation = await call("/api/publication-attempts/" + reserv
 }, "owner");
 assert.equal(conflictingConfirmation.status, 409);
 
+// Exercise the same integrated lifecycle for the Instagram destination.
+const igMediaHash = "c".repeat(64);
+const igCaption = "Instagram wildlife Reel with licensed-footage disclosure.";
+const igCaptionHash = createHash("sha256").update(igCaption).digest("hex");
+const igCreated = await call("/api/content", "POST", {
+  id: "ig-crocodile-reel-001", content_type: "reel", caption: igCaption,
+  media_url: "https://cdn.example.org/ig-crocodile.mp4", media_sha256: igMediaHash
+});
+assert.equal(igCreated.status, 201);
+assert.equal((await call("/api/content/ig-crocodile-reel-001/rights", "PUT", {
+  media_sha256: igMediaHash, rights_status: "licensed", rights_holder: "Creator",
+  source_url: "https://www.pexels.com/video/example/", license_reference: "Pexels License"
+}, "reviewer")).status, 200);
+assert.equal((await call("/api/content/ig-crocodile-reel-001/media-evidence", "PUT", {
+  media_sha256: igMediaHash, media_origin: "licensed_stock", stock_footage_used: true,
+  synthetic_visuals: false, ai_generated_video: false, source_creator: "Creator",
+  license_name: "Pexels License", license_evidence_url: "https://www.pexels.com/license/",
+  provenance_review_passed: true, provenance_reviewed_at: "2026-11-21T05:05:00.000Z",
+  on_screen_disclosure_text: "Licensed stock footage — illustrative.",
+  on_screen_disclosure_media_sha256: igMediaHash, caption_attribution: "Footage: Creator via Pexels."
+}, "reviewer")).status, 200);
+assert.equal((await call("/api/content/ig-crocodile-reel-001/review-evidence", "PUT", {
+  content_sha256: igMediaHash, caption_sha256: igCaptionHash,
+  human_review_confirmed: true, content_accuracy_confirmed: true, wildlife_welfare_confirmed: true,
+  non_graphic_review_passed: true, media_integrity_review_passed: true, media_technical_review_passed: true,
+  watermark_scan_passed: true, media_accessibility_confirmed: true,
+  script_originality_confirmed: true, voiceover_originality_confirmed: true
+}, "reviewer")).status, 200);
+assert.equal((await call("/api/content/ig-crocodile-reel-001/submit-review", "POST", {})).status, 200);
+assert.equal((await call("/api/content/ig-crocodile-reel-001/approval", "POST", {
+  decision: "approved", content_sha256: igMediaHash, caption_sha256: igCaptionHash
+}, "reviewer")).status, 200);
+const igReservation = await call("/api/publication-reservations", "POST", {
+  content_id: "ig-crocodile-reel-001", platform: "instagram", account_id: "17841413164146618",
+  idempotency_key: "reservation-instagram-crocodile-001",
+  media_sha256: igMediaHash, caption_sha256: igCaptionHash
+}, "publisher");
+assert.equal(igReservation.status, 201);
+const igState = await call("/api/content/ig-crocodile-reel-001", "GET");
+const igStateJson = await igState.json();
+assert.equal(igStateJson.targets[0].platform, "instagram");
+assert.equal(igStateJson.targets[0].account_id, "17841413164146618");
+assert.equal(igStateJson.attempts[0].platform, "instagram");
+
 const expiredCaption = "Expired licence test.";
 const expiredCaptionHash = createHash("sha256").update(expiredCaption).digest("hex");
 const expiredContent = await call("/api/content", "POST", {
@@ -305,11 +349,11 @@ assert.equal(expiredRights.status, 400);
 const list = await call("/api/content", "GET");
 assert.equal(list.status, 200);
 const listJson = await list.json();
-assert.equal(listJson.items.length, 2);
+assert.equal(listJson.items.length, 3);
 
 const counts = database.prepare("SELECT event_type, COUNT(*) AS count FROM audit_events GROUP BY event_type ORDER BY event_type").all();
 assert.ok(counts.some((row) => row.event_type === "publication.confirmed" && row.count === 1));
-assert.equal(database.prepare("SELECT COUNT(*) AS count FROM publication_attempts").get().count, 1);
+assert.equal(database.prepare("SELECT COUNT(*) AS count FROM publication_attempts").get().count, 2);
 
 console.log("PASS: authenticated D1 content, rights, exact-hash approval, fail-closed reservation, target identity, idempotency, ambiguous reconciliation and audit persistence");
 database.close();
