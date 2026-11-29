@@ -125,6 +125,8 @@ const created = await call("/api/content", "POST", {
 });
 assert.equal(created.status, 201);
 assert.equal((await created.json()).status, "draft");
+assert.equal(database.prepare("SELECT caption_sha256 FROM content_items WHERE id = ?").get("crocodile-reel-001").caption_sha256, captionHash,
+  "draft creation must persist the exact caption hash used by later review and approval");
 const duplicateCreate = await call("/api/content", "POST", {
   id: "crocodile-reel-001", content_type: "reel", caption,
   media_url: "https://cdn.example.org/crocodile.mp4", media_sha256: mediaHash

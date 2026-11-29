@@ -439,7 +439,12 @@ async function handlePublisherApi(request, env) {
         return json({ ok: false, error: "review_media_hash_mismatch" }, 400);
       }
       if (item.caption_sha256 !== captionHash || body.caption_sha256 !== captionHash) {
-        return json({ ok: false, error: "review_caption_hash_mismatch" }, 400);
+        return json({
+          ok: false,
+          error: "review_caption_hash_mismatch",
+          stored_caption_hash_matches: item.caption_sha256 === captionHash,
+          supplied_caption_hash_matches: body.caption_sha256 === captionHash
+        }, 400);
       }
       if (fields.some((field) => body[field] !== true)) {
         return json({ ok: false, error: "review_checks_incomplete" }, 400);
