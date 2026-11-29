@@ -24,7 +24,7 @@ function jpegFixture() {
   const sos = Uint8Array.of(0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0);
   return join(Uint8Array.of(0xff, 0xd8), sof, sos, Uint8Array.of(0x11, 0x22, 0x33), Uint8Array.of(0xff, 0xd9));
 }
-function mp4Fixture() {
+function mp4Fixture(sampleByte) {
   const ftyp = box("ftyp", join(ascii("isom"), u32(0x200), ascii("isomiso2avc1mp41")));
   const tkhdPayload = new Uint8Array(84);
   tkhdPayload.set(u32(540 << 16), tkhdPayload.length - 8);
@@ -47,7 +47,7 @@ function mp4Fixture() {
   const mdia = box("mdia", join(hdlr, mdhd, minf));
   const trak = box("trak", join(tkhd, mdia));
   const moov = box("moov", trak);
-  const mdat = box("mdat", new Uint8Array(384).fill(0x5a));
+  const mdat = box("mdat", new Uint8Array(384).fill(sampleByte));
   return join(ftyp, moov, mdat);
 }
 const BufferlessBase64 = {
@@ -66,8 +66,8 @@ const BufferlessBase64 = {
 export function createLocalPublisherMediaFixtures() {
   return Object.freeze([
     Object.freeze({ key: "local-publisher-fixtures/facebook-feed.png", platform: "facebook", contentType: "feed_post", mimeType: "image/png", bytes: pngFixture(), width: 1, height: 1 }),
-    Object.freeze({ key: "local-publisher-fixtures/facebook-reel.mp4", platform: "facebook", contentType: "reel", mimeType: "video/mp4", bytes: mp4Fixture(), width: 540, height: 960 }),
+    Object.freeze({ key: "local-publisher-fixtures/facebook-reel.mp4", platform: "facebook", contentType: "reel", mimeType: "video/mp4", bytes: mp4Fixture(0x5a), width: 540, height: 960 }),
     Object.freeze({ key: "local-publisher-fixtures/instagram-feed.jpg", platform: "instagram", contentType: "feed_post", mimeType: "image/jpeg", bytes: jpegFixture(), width: 320, height: 320 }),
-    Object.freeze({ key: "local-publisher-fixtures/instagram-reel.mp4", platform: "instagram", contentType: "reel", mimeType: "video/mp4", bytes: mp4Fixture(), width: 540, height: 960 })
+    Object.freeze({ key: "local-publisher-fixtures/instagram-reel.mp4", platform: "instagram", contentType: "reel", mimeType: "video/mp4", bytes: mp4Fixture(0x6b), width: 540, height: 960 })
   ]);
 }
