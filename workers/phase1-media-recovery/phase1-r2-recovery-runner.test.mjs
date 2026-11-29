@@ -120,3 +120,7 @@ test("internal recovery endpoint requires POST, header authentication and a nonc
  const wrongAuth=await worker.fetch(new Request("https://runner.invalid/__phase1-test/recovery",{method:"POST",headers:{authorization:"Bearer wrong","X-NF-Run-Nonce":"a".repeat(32)}}),env);
  assert.equal(wrongAuth.status,401);
 });
+
+test("Phase 1 recovery runner exposes no unattended scheduled execution path",()=>{
+ assert.equal(worker.scheduled,undefined);
+});
