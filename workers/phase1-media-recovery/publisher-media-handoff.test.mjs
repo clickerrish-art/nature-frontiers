@@ -5,6 +5,7 @@ import publisherRehearsal from "./publisher-lifecycle-rehearsal-entry.js";
 import { loadApprovedPublisherMedia, prepareWorkerPublisherAdapter, dispatchWorkerPublisherAdapter } from "./publisher-media-handoff.js";
 import { createTemporaryInstagramMediaUrl, handleInstagramMediaDelivery } from "./instagram-media-delivery.js";
 import { publisherAdapterMatrix, resolvePublisherAdapter } from "./publisher-adapter-registry.js";
+import { workerPublisherAdapterMatrix } from "./publisher-media-handoff.js";
 
 test("publisher media handoff rechecks the exact current approval receipt before reading R2", async () => {
   let sql = "";
@@ -509,6 +510,18 @@ test("temporary Instagram media URL is rejected after its exact approval receipt
 
 test("durable publisher adapter registry exposes all four destination formats as prepare-only", () => {
   const matrix = publisherAdapterMatrix();
+  const implementationMatrix = workerPublisherAdapterMatrix();
+  assert.equal(matrix.length, implementationMatrix.length);
+  for (const adapter of matrix) {
+    assert.equal(adapter.modulePath, "./publisher-media-handoff.js");
+    const implementation = implementationMatrix.find(item =>
+      item.platform === adapter.platform && item.contentType === adapter.contentType
+    );
+    assert.ok(implementation, "every registry entry must resolve to a Worker implementation");
+    assert.equal(implementation.adapterId, adapter.adapterId);
+    assert.equal(adapter.prepareExport, "prepareWorkerPublisherAdapter");
+    assert.equal(adapter.dispatchExport, "dispatchWorkerPublisherAdapter");
+  }
   assert.deepEqual(
     matrix.map(adapter => adapter.platform + ":" + adapter.contentType).sort(),
     ["facebook:feed_post", "facebook:reel", "instagram:feed_post", "instagram:reel"]
@@ -527,4 +540,42 @@ test("durable publisher adapter registry exposes all four destination formats as
     () => resolvePublisherAdapter({ platform: "instagram", contentType: "story" }),
     /No approved publisher adapter/
   );
+});
+test("all four Facebook and Instagram adapter combinations prepare only the matching verified payload", () => {
+  const cases = [
+    ["facebook", "feed_post", "image/png", "meta-facebook-page-feed-worker-v1"],
+    ["facebook", "reel", "video/mp4", "meta-facebook-page-reel-worker-v1"],
+    ["instagram", "feed_post", "image/jpeg", "meta-instagram-feed-image-worker-v1"],
+    ["instagram", "reel", "video/mp4", "meta-instagram-reel-worker-v1"]
+  ];
+  for (const [platform, contentType, mimeType, adapterId] of cases) {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const job = {
+      platform,
+      status: "approved",
+      plan_only: 1,
+      rights_evidence_sha256: "c".repeat(64),
+      payload_json: JSON.stringify({ contentType, caption: "Synthetic adapter fixture", mediaSha256: "a".repeat(64) })
+    };
+    const prepared = prepareWorkerPublisherAdapter({
+      job,
+      media: {
+        verified: true,
+        platform,
+        contentType,
+        mimeType,
+        sha256: "a".repeat(64),
+        rightsEvidenceSha256: "c".repeat(64),
+        bytes,
+        byteLength: bytes.byteLength,
+        inspection: { validated: true, decoded: false, format: "fixture" },
+        decode: { decoded: true, method: "synthetic-test-decoder" }
+      }
+    });
+    assert.equal(prepared.adapterId, adapterId);
+    assert.equal(prepared.status, "PREPARED_NOT_DISPATCHED");
+    assert.equal(prepared.planOnly, true);
+    assert.equal(prepared.dispatchEnabled, false);
+    assert.equal(prepared.providerMutation, false);
+  }
 });
