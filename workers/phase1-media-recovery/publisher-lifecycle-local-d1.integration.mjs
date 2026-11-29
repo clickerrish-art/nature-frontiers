@@ -16,8 +16,8 @@ function runWrangler(args){
  return result.stdout;
 }
 async function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
-async function call(path,body,method="POST",bearer=token,principal=null,extraHeaders={}){
- const headers={...extraHeaders};if(bearer)headers.Authorization="Bearer "+bearer;if(principal)headers["X-Local-Test-Principal"]=principal;
+async function call(path,body,method="POST",bearer=token,principal=null){
+ const headers={};if(bearer)headers.Authorization="Bearer "+bearer;if(principal)headers["X-Local-Test-Principal"]=principal;
  if(body!==undefined)headers["Content-Type"]="application/json";
  const response=await fetch(BASE+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
  let data=null;try{data=await response.json()}catch{}
@@ -204,7 +204,7 @@ try{
 const revokedApprovalAt=new Date().toISOString();
  const revokeApprovalSql="UPDATE approval_receipts SET revoked_at="+literal(revokedApprovalAt)+" WHERE id="+literal(approvalAmbiguous);
  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",revokeApprovalSql]);
- const revokedPrepare=await call("/api/publisher/jobs/"+ambiguousJobId+"/prepare",{expectedHash:ambiguousHash},"POST",token,null,{"X-Local-Test-Mock-R2":"empty"});assert.equal(revokedPrepare.status,409,JSON.stringify(revokedPrepare.data));
+ const revokedPrepare=await call("/api/publisher/jobs/"+ambiguousJobId+"/prepare",{expectedHash:ambiguousHash});assert.equal(revokedPrepare.status,409,JSON.stringify(revokedPrepare.data));
  const revokedClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"revoked-approval-claim"});assert.equal(revokedClaim.status,409,JSON.stringify(revokedClaim.data));
  const revokedCreate=await call("/api/publisher/jobs",{scheduleSlotId:slotAmbiguous});assert.equal(revokedCreate.status,409);
  assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE approval_receipts SET revoked_at="+literal(new Date(Date.now()+1000).toISOString())+" WHERE id="+literal(approvalAmbiguous)]),/Wrangler rehearsal command failed/);
