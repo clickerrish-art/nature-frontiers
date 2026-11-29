@@ -254,7 +254,7 @@ env.PUBLISH_EMERGENCY_STOP = "false";
 
 const wrongAccount = await call("/api/publication-reservations", "POST", {
   content_id: "crocodile-reel-001", platform: "facebook", account_id: "1000000000000000",
-  idempotency_key: "reservation-wrong-account", media_sha256: mediaHash
+  idempotency_key: "reservation-wrong-account", media_sha256: mediaHash, caption_sha256: captionHash
 }, "publisher");
 assert.equal(wrongAccount.status, 409);
 
