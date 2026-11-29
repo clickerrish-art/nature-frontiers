@@ -203,7 +203,13 @@ try{
  ].join("\n"),{mode:0o600});
  const health=await startWorker();
  assert.equal(health.status,"ready");assert.equal(health.database,"connected");
- const fixtureUpload=await call("/__local_test/media-fixtures",{fixtures:formatCases.map(fixture=>({key:fixture.key,mimeType:fixture.mimeType,sha256:hash(fixture.bytes),base64:fixture.bytes.toString("base64")}))});
+ const mediaFixturePayload={fixtures:formatCases.map(fixture=>({key:fixture.key,mimeType:fixture.mimeType,sha256:hash(fixture.bytes),base64:fixture.bytes.toString("base64")}))};
+ const unauthenticatedFixtureUpload=await call("/__local_test/media-fixtures",mediaFixturePayload,"POST",null);
+ assert.equal(unauthenticatedFixtureUpload.status,401);
+ const corruptedFixturePayload={fixtures:mediaFixturePayload.fixtures.map((fixture,index)=>index===0?{...fixture,sha256:"f".repeat(64)}:fixture)};
+ const rejectedFixtureUpload=await call("/__local_test/media-fixtures",corruptedFixturePayload);
+ assert.equal(rejectedFixtureUpload.status,409);
+ const fixtureUpload=await call("/__local_test/media-fixtures",mediaFixturePayload);
  assert.equal(fixtureUpload.status,200,JSON.stringify(fixtureUpload.data));
  assert.equal(fixtureUpload.data.loaded.length,4);
  assert.ok(fixtureUpload.data.loaded.every(item=>item.sha256===hash(formatCases.find(f=>f.key===item.key).bytes)));
