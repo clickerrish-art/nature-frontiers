@@ -199,7 +199,8 @@ const incompleteReview = await call("/api/content/crocodile-reel-001/review-evid
 }, "reviewer");
 assert.equal(incompleteReview.status, 400);
 const reviewRecorded = await call("/api/content/crocodile-reel-001/review-evidence", "PUT", reviewBody, "reviewer");
-assert.equal(reviewRecorded.status, 200);
+const reviewRecordedPayload = await reviewRecorded.clone().json();
+assert.equal(reviewRecorded.status, 200, JSON.stringify(reviewRecordedPayload));
 assert.equal(database.prepare("SELECT reviewer FROM review_evidence WHERE content_id = ?").get("crocodile-reel-001").reviewer, "nf-independent-reviewer");
 assert.notEqual(database.prepare("SELECT reviewed_at FROM review_evidence WHERE content_id = ?").get("crocodile-reel-001").reviewed_at, "2026-11-21T05:10:00.000Z");
 

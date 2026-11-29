@@ -435,9 +435,14 @@ async function handlePublisherApi(request, env) {
       const creator = await getDraftCreator(env, item.id);
       const reviewer = principal.actor;
       if (!creator || creator === reviewer) return json({ ok: false, error: "independent_reviewer_required" }, 403);
-      if (mediaHash !== item.media_sha256 || item.caption_sha256 !== captionHash ||
-          body.caption_sha256 !== captionHash || fields.some((field) => body[field] !== true)) {
-        return json({ ok: false, error: "exact_hash_human_editorial_and_safety_review_required" }, 400);
+      if (mediaHash !== item.media_sha256) {
+        return json({ ok: false, error: "review_media_hash_mismatch" }, 400);
+      }
+      if (item.caption_sha256 !== captionHash || body.caption_sha256 !== captionHash) {
+        return json({ ok: false, error: "review_caption_hash_mismatch" }, 400);
+      }
+      if (fields.some((field) => body[field] !== true)) {
+        return json({ ok: false, error: "review_checks_incomplete" }, 400);
       }
       const values = fields.map(() => 1);
       const results = await apiBatch(env, [
