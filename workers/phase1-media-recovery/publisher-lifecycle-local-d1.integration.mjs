@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes,randomUUID,createHash } from "node:crypto";
 import { spawn,spawnSync } from "node:child_process";
 import { readFile,readdir,writeFile,unlink,mkdir,rm,copyFile } from "node:fs/promises";
+import { mkdtempSync,readFileSync,writeFileSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLocalPublisherMediaFixtures } from "./publisher-local-media-fixtures.js";
@@ -14,8 +15,53 @@ const token=randomBytes(32).toString("hex");
 const hash=value=>createHash("sha256").update(value).digest("hex");
 const quote=String.fromCharCode(39);const literal=value=>quote+String(value).replaceAll(quote,quote+quote)+quote;
 
+const realMediaScratch=mkdtempSync(join(tmpdir(),"nf-publisher-real-media-"));
+function runMediaTool(command,args){
+ const result=spawnSync(command,args,{encoding:"utf8",timeout:120000});
+ assert.equal(result.status,0,command+" failed: "+String(result.stderr||result.stdout||"").slice(-2000));
+ return result.stdout||"";
+}
+const ffmpegVersion=runMediaTool("ffmpeg",["-version"]).split("\n")[0];
+runMediaTool("ffprobe",["-version"]);
+const generatedMedia=[
+ {key:"private-media/local-publisher-fixtures/facebook-feed.png",filename:"facebook-feed.png",mimeType:"image/png",input:"color=c=0x2878b5:s=1x1:d=1",image:true,expected:{codec:"png",width:1,height:1}},
+ {key:"private-media/local-publisher-fixtures/instagram-feed.jpg",filename:"instagram-feed.jpg",mimeType:"image/jpeg",input:"color=c=0xd49a37:s=320x320:d=1",image:true,expected:{codec:"mjpeg",width:320,height:320}},
+ {key:"private-media/local-publisher-fixtures/facebook-reel.mp4",filename:"facebook-reel.mp4",mimeType:"video/mp4",input:"color=c=blue:s=540x960:r=24:d=4",image:false,expected:{codec:"h264",width:540,height:960,frameRate:24,duration:4}},
+ {key:"private-media/local-publisher-fixtures/instagram-reel.mp4",filename:"instagram-reel.mp4",mimeType:"video/mp4",input:"color=c=red:s=540x960:r=24:d=4",image:false,expected:{codec:"h264",width:540,height:960,frameRate:24,duration:4}}
+];
+const realMediaDecode=[];
+const realMediaByKey=new Map();
+for(const fixture of generatedMedia){
+ const file=join(realMediaScratch,fixture.filename);
+ const args=["-y","-nostdin","-hide_banner","-loglevel","error","-f","lavfi","-i",fixture.input];
+ if(fixture.image)args.push("-frames:v","1","-threads","1",file);
+ else args.push("-an","-c:v","libx264","-preset","ultrafast","-tune","stillimage","-crf","45","-pix_fmt","yuv420p","-movflags","+faststart","-threads","1",file);
+ runMediaTool("ffmpeg",args);
+ const probe=JSON.parse(runMediaTool("ffprobe",["-v","error","-select_streams","v:0","-show_entries","stream=codec_name,width,height,avg_frame_rate,duration","-of","json",file]));
+ const stream=probe.streams?.[0];
+ assert.ok(stream,"ffprobe must identify a video/image stream: "+fixture.filename);
+ assert.equal(stream.codec_name,fixture.expected.codec);
+ assert.equal(stream.width,fixture.expected.width);
+ assert.equal(stream.height,fixture.expected.height);
+ if(!fixture.image){
+  const [num,den]=String(stream.avg_frame_rate||"0/1").split("/").map(Number);
+  assert.equal(num/den,fixture.expected.frameRate);
+  assert.equal(Number(stream.duration),fixture.expected.duration);
+ }
+ runMediaTool("ffmpeg",["-nostdin","-hide_banner","-loglevel","error","-i",file,"-map","0:v:0","-f","null","-"]);
+ const bytes=readFileSync(file);
+ assert.ok(bytes.byteLength>64,"decoded media fixture must contain actual encoded bytes");
+ const entry={...fixture,bytes,probe:stream,sha256:hash(bytes)};
+ realMediaByKey.set(fixture.key,entry);
+ realMediaDecode.push({key:fixture.key,mimeType:fixture.mimeType,byteLength:bytes.byteLength,sha256:entry.sha256,codec:stream.codec_name,width:stream.width,height:stream.height,fullDecode:"PASS",decoder:ffmpegVersion});
+}
+const corruptMediaPath=join(realMediaScratch,"corrupt.mp4");
+writeFileSync(corruptMediaPath,Buffer.from("not-an-mp4-container"));
+const corruptDecode=spawnSync("ffmpeg",["-nostdin","-hide_banner","-loglevel","error","-i",corruptMediaPath,"-f","null","-"],{encoding:"utf8",timeout:30000});
+assert.notEqual(corruptDecode.status,0,"FFmpeg must reject a corrupt media container");
+realMediaDecode.push({key:"corrupt-container-negative",fullDecode:"REJECTED_AS_EXPECTED",decoder:ffmpegVersion});
 const formatCases=createLocalPublisherMediaFixtures().map(fixture=>({
- ...fixture,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),
+ ...fixture,bytes:realMediaByKey.get(fixture.key).bytes,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),
  mediaSha256:hash(fixture.bytes),rightsSha256:hash("rights:"+fixture.key+":"+randomUUID()),sourceSha256:hash("source:"+fixture.key+":"+randomUUID()),
  scheduledAt:new Date(Date.now()+8*24*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-format:"+randomUUID()
 }));
@@ -157,6 +203,11 @@ try{
  ].join("\n"),{mode:0o600});
  const health=await startWorker();
  assert.equal(health.status,"ready");assert.equal(health.database,"connected");
+ const fixtureUpload=await call("/__local_test/media-fixtures",{fixtures:formatCases.map(fixture=>({key:fixture.key,mimeType:fixture.mimeType,sha256:hash(fixture.bytes),base64:fixture.bytes.toString("base64")}))});
+ assert.equal(fixtureUpload.status,200,JSON.stringify(fixtureUpload.data));
+ assert.equal(fixtureUpload.data.loaded.length,4);
+ assert.ok(fixtureUpload.data.loaded.every(item=>item.sha256===hash(formatCases.find(f=>f.key===item.key).bytes)));
+
  assert.equal(health.migrations,19);
  assert.equal(health.planOnly,true);assert.equal(health.providerMutation,false);assert.equal(health.dispatchEnabled,false);
  const missing=await call("/api/publisher/jobs",{}, "POST",null);assert.equal(missing.status,401);
@@ -398,7 +449,7 @@ const revokedApprovalAt=new Date().toISOString();
  assert.equal(persisted.status,200,JSON.stringify(persisted.data));
  assert.ok(persisted.data.events.length>=history.data.events.length,"job/event history must survive Worker restart");
  assert.ok(persisted.data.events.some(x=>x.event_type==="attempt.reserved"));
- console.log(JSON.stringify({status:"PASS",target:DB,execution:"Wrangler local D1 only",migrationCount:19,migrationHashes:"PASS",migrationFailureAtomicity:"PASS",migrationFailureReplay:"PASS",health:"PASS",missingBearer:"401",invalidBearer:"401",foreignOwner:"403",wrongPayloadHash:"409",invalidWorkerId:"400",create:"PASS",scheduledPlanner:"PASS",ownerScopedJobListing:"PASS",persistentIdempotency:"PASS",exactHashApproval:"PASS",concurrentClaim:"PASS (one winner, one conflict)",claimBatchRollback:"PASS",attemptBatchRollback:"PASS",attemptBatchFinalStatementRollback:"PASS",interruptionBatchRollback:"PASS",interruptionBatchFinalStatementRollback:"PASS",ownerRecoveryBatchRollback:"PASS",releaseBatchRollback:"PASS",leaseReaperBatchRollback:"PASS (both recovery paths)",d1BatchRollback:"PASS",workerRunPersistence:"PASS",attemptWorkerRunBinding:"PASS",attemptReservation:"PASS",wrongLeaseToken:"403",releaseReservedAttempt:"409",ownerRelease:"PASS",staleLeaseToken:"403",cancelTerminalProtection:"PASS",maxAttemptsEnforced:"PASS",ownerReconciliation:"PASS",appendOnlyHistory:"PASS",eventSequenceContiguous:"PASS",scheduledLeaseRecovery:"PASS",scheduledAmbiguousReconciliation:"PASS",approvalExpiryBoundary:"PASS (past and exact CURRENT_TIMESTAMP)",rightsExpiryBoundary:"PASS (past and exact CURRENT_TIMESTAMP)",contentRevisionSupersession:"PASS",workerRestartPersistence:"PASS",fourFormatHttpMatrix:fourFormatResults,fourFormatNegativeHttpMatrix:fourFormatNegativeResults,wrongExpectedHash:"409 for all four formats",dispatchRoute:"404",providerMutation:false,jobStatus:recovered.data.job.status,eventCount:finalHistory.data.events.length}));
+ console.log(JSON.stringify({status:"PASS",target:DB,execution:"Wrangler local D1 only",migrationCount:19,migrationHashes:"PASS",migrationFailureAtomicity:"PASS",migrationFailureReplay:"PASS",health:"PASS",missingBearer:"401",invalidBearer:"401",foreignOwner:"403",wrongPayloadHash:"409",invalidWorkerId:"400",create:"PASS",scheduledPlanner:"PASS",ownerScopedJobListing:"PASS",persistentIdempotency:"PASS",exactHashApproval:"PASS",concurrentClaim:"PASS (one winner, one conflict)",claimBatchRollback:"PASS",attemptBatchRollback:"PASS",attemptBatchFinalStatementRollback:"PASS",interruptionBatchRollback:"PASS",interruptionBatchFinalStatementRollback:"PASS",ownerRecoveryBatchRollback:"PASS",releaseBatchRollback:"PASS",leaseReaperBatchRollback:"PASS (both recovery paths)",d1BatchRollback:"PASS",workerRunPersistence:"PASS",attemptWorkerRunBinding:"PASS",attemptReservation:"PASS",wrongLeaseToken:"403",releaseReservedAttempt:"409",ownerRelease:"PASS",staleLeaseToken:"403",cancelTerminalProtection:"PASS",maxAttemptsEnforced:"PASS",ownerReconciliation:"PASS",appendOnlyHistory:"PASS",eventSequenceContiguous:"PASS",scheduledLeaseRecovery:"PASS",scheduledAmbiguousReconciliation:"PASS",approvalExpiryBoundary:"PASS (past and exact CURRENT_TIMESTAMP)",rightsExpiryBoundary:"PASS (past and exact CURRENT_TIMESTAMP)",contentRevisionSupersession:"PASS",workerRestartPersistence:"PASS",realMediaDecode:realMediaDecode,fourFormatHttpMatrix:fourFormatResults,fourFormatNegativeHttpMatrix:fourFormatNegativeResults,wrongExpectedHash:"409 for all four formats",dispatchRoute:"404",providerMutation:false,jobStatus:recovered.data.job.status,eventCount:finalHistory.data.events.length}));
 }catch(error){
  console.error("Local publisher D1 integration failed:",String(error));
  if(stderr)console.error(stderr.slice(-3000));
@@ -406,6 +457,7 @@ const revokedApprovalAt=new Date().toISOString();
 }finally{
  await stopWorker();
  await unlink(new URL("./.dev.vars",import.meta.url)).catch(()=>{});
+ rmSync(realMediaScratch,{recursive:true,force:true});
  await new Promise(resolve=>process.stdout.write("",resolve));
  process.exit(process.exitCode||0);
 }
