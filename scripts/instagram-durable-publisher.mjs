@@ -16,13 +16,14 @@ function safeErrorCode(value) {
  * held for owner reconciliation rather than re-entering the provider workflow.
  */
 export async function executeInstagramDurablePublication({
-  durableApi, contentId, accountId, campaign, gate, runCampaign, now = () => new Date().toISOString()
+  durableApi, contentId, accountId, campaign, gate, runCampaign, shouldOpenCircuit = () => false, now = () => new Date().toISOString()
 }) {
   if (!durableApi || typeof durableApi.getContent !== "function" ||
       typeof durableApi.getCircuitBreaker !== "function" ||
       typeof durableApi.reservePublication !== "function" ||
       typeof durableApi.recordPublicationAudit !== "function" ||
       typeof durableApi.reconcilePublication !== "function" ||
+      typeof durableApi.openCircuitBreaker !== "function" ||
       typeof runCampaign !== "function") {
     throw new Error("Complete durable Instagram publisher lifecycle is required.");
   }
@@ -68,13 +69,28 @@ export async function executeInstagramDurablePublication({
   }));
 
   // If this audit write fails, the provider workflow is never entered.
-  await durableApi.recordPublicationAudit({
-    ...auditBase, eventType: "provider.request", requestSha256: requestHash
-  });
+  try {
+    await durableApi.recordPublicationAudit({
+      ...auditBase, eventType: "provider.request", requestSha256: requestHash
+    });
+  } catch {
+    try { await durableApi.reconcilePublication({ attemptId, outcome: "failed", errorCode: "INSTAGRAM_REQUEST_AUDIT_FAILED" }); } catch {}
+    throw new Error("Instagram provider request was not started because durable request audit failed.");
+  }
+
+  const onProviderError = async (error) => {
+    if (!shouldOpenCircuit({
+      status: error?.status, code: error?.code, message: error?.metaMessage ?? error?.message,
+      headers: error?.usageHeaders
+    })) return;
+    await durableApi.openCircuitBreaker({
+      reason: `Instagram Meta safety signal: HTTP ${error?.status ?? "unknown"}, code ${error?.code ?? "unknown"}`
+    });
+  };
 
   let result;
   try {
-    result = await runCampaign();
+    result = await runCampaign({ onProviderError });
   } catch (error) {
     try {
       await durableApi.recordPublicationAudit({
