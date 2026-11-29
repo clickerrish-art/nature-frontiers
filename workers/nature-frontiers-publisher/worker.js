@@ -343,7 +343,7 @@ async function handlePublisherApi(request, env) {
       const record = {
         rights_status: status, rights_holder: body.rights_holder || null, source_url: body.source_url || null,
         license_reference: body.license_reference || null, verified_by: principal.actor,
-        verified_at: body.verified_at || null, expires_at: body.expires_at || null
+        verified_at: timestamp, expires_at: body.expires_at || null
       };
       if (["licensed", "owned", "public_domain"].includes(status) && !validRightsRecord(record)) {
         return json({ ok: false, error: "rights_evidence_incomplete_or_expired" }, 400);
@@ -370,7 +370,6 @@ async function handlePublisherApi(request, env) {
       const rights = await apiFirst(env, "SELECT * FROM media_rights WHERE media_sha256 = ?", [item.media_sha256]);
       if (mediaHash !== item.media_sha256 || body.synthetic_visuals !== false || body.ai_generated_video !== false ||
           body.provenance_review_passed !== true ||
-          typeof body.provenance_reviewed_at !== "string" || !Number.isFinite(Date.parse(body.provenance_reviewed_at)) ||
           !validRightsRecord(rights)) {
         return json({ ok: false, error: "media_provenance_or_rights_evidence_invalid" }, 400);
       }
@@ -395,7 +394,7 @@ async function handlePublisherApi(request, env) {
         apiStatement(env, "INSERT INTO media_evidence (media_sha256, media_origin, stock_footage_used, synthetic_visuals, ai_generated_video, source_creator, license_name, license_evidence_url, source_recording_id, original_camera_file_sha256, original_recording_retained, provenance_review_passed, provenance_reviewer, provenance_reviewed_at, on_screen_disclosure_text, on_screen_disclosure_media_sha256, caption_attribution, created_at) VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?) ON CONFLICT(media_sha256) DO UPDATE SET media_origin=excluded.media_origin, stock_footage_used=excluded.stock_footage_used, synthetic_visuals=0, ai_generated_video=0, source_creator=excluded.source_creator, license_name=excluded.license_name, license_evidence_url=excluded.license_evidence_url, source_recording_id=excluded.source_recording_id, original_camera_file_sha256=excluded.original_camera_file_sha256, original_recording_retained=excluded.original_recording_retained, provenance_review_passed=1, provenance_reviewer=excluded.provenance_reviewer, provenance_reviewed_at=excluded.provenance_reviewed_at, on_screen_disclosure_text=excluded.on_screen_disclosure_text, on_screen_disclosure_media_sha256=excluded.on_screen_disclosure_media_sha256, caption_attribution=excluded.caption_attribution, created_at=excluded.created_at",
           [mediaHash, origin, stock ? 1 : 0, body.source_creator || null, body.license_name || null, body.license_evidence_url || null,
             body.source_recording_id || null, body.original_camera_file_sha256 || null, original ? 1 : null, principal.actor,
-            body.provenance_reviewed_at, body.on_screen_disclosure_text || null, body.on_screen_disclosure_media_sha256 || null,
+            timestamp, body.on_screen_disclosure_text || null, body.on_screen_disclosure_media_sha256 || null,
             body.caption_attribution || null, timestamp]),
         apiStatement(env, "UPDATE content_items SET status = 'held', updated_at = ? WHERE id = ? AND status IN ('needs_review','approved','scheduled')", [timestamp, item.id]),
         apiStatement(env, "DELETE FROM review_evidence WHERE content_id = ?", [item.id]),
@@ -417,15 +416,13 @@ async function handlePublisherApi(request, env) {
       const creator = await getDraftCreator(env, item.id);
       const reviewer = principal.actor;
       if (!creator || creator === reviewer) return json({ ok: false, error: "independent_reviewer_required" }, 403);
-      if (mediaHash !== item.media_sha256 ||
-          typeof body.reviewed_at !== "string" || !Number.isFinite(Date.parse(body.reviewed_at)) ||
-          fields.some((field) => body[field] !== true)) {
+      if (mediaHash !== item.media_sha256 || fields.some((field) => body[field] !== true)) {
         return json({ ok: false, error: "exact_hash_human_editorial_and_safety_review_required" }, 400);
       }
       const values = fields.map(() => 1);
       const results = await apiBatch(env, [
         apiStatement(env, "INSERT INTO review_evidence (content_id, content_sha256, human_review_confirmed, content_accuracy_confirmed, wildlife_welfare_confirmed, non_graphic_review_passed, media_integrity_review_passed, media_technical_review_passed, watermark_scan_passed, media_accessibility_confirmed, script_originality_confirmed, voiceover_originality_confirmed, reviewer, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(content_id, content_sha256) DO UPDATE SET human_review_confirmed=excluded.human_review_confirmed, content_accuracy_confirmed=excluded.content_accuracy_confirmed, wildlife_welfare_confirmed=excluded.wildlife_welfare_confirmed, non_graphic_review_passed=excluded.non_graphic_review_passed, media_integrity_review_passed=excluded.media_integrity_review_passed, media_technical_review_passed=excluded.media_technical_review_passed, watermark_scan_passed=excluded.watermark_scan_passed, media_accessibility_confirmed=excluded.media_accessibility_confirmed, script_originality_confirmed=excluded.script_originality_confirmed, voiceover_originality_confirmed=excluded.voiceover_originality_confirmed, reviewer=excluded.reviewer, reviewed_at=excluded.reviewed_at",
-          [item.id, mediaHash, ...values, reviewer, body.reviewed_at]),
+          [item.id, mediaHash, ...values, reviewer, timestamp]),
         apiStatement(env, "UPDATE content_items SET status = 'held', updated_at = ? WHERE id = ? AND status IN ('needs_review','approved','scheduled')", [timestamp, item.id]),
         auditStatement(env, "content.review_evidence_recorded", item.id, reviewer, { content_sha256: mediaHash, review_checks: fields.length }, timestamp)
       ]);
