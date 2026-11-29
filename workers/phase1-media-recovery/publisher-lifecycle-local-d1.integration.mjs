@@ -16,8 +16,8 @@ function runWrangler(args){
  return result.stdout;
 }
 async function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
-async function call(path,body,method="POST",bearer=token,principal=null){
- const headers={};if(bearer)headers.Authorization="Bearer "+bearer;if(principal)headers["X-Local-Test-Principal"]=principal;
+async function call(path,body,method="POST",bearer=token,principal=null,extraHeaders={}){
+ const headers={...extraHeaders};if(bearer)headers.Authorization="Bearer "+bearer;if(principal)headers["X-Local-Test-Principal"]=principal;
  if(body!==undefined)headers["Content-Type"]="application/json";
  const response=await fetch(BASE+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
  let data=null;try{data=await response.json()}catch{}
@@ -200,7 +200,23 @@ try{
   assert.equal(ownerRecovery.data.job.status,"retry_wait");
   const retryClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"retry-after-reconciliation"});assert.equal(retryClaim.status,200,JSON.stringify(retryClaim.data));
   const retryRelease=await call("/api/publisher/jobs/"+ambiguousJobId+"/release",{expectedHash:ambiguousHash,leaseToken:retryClaim.data.leaseToken});assert.equal(retryRelease.status,200,JSON.stringify(retryRelease.data));
-const immutableEvent=history.data.events[0];
+const revokedApprovalAt=new Date().toISOString();
+ const revokeApprovalSql="UPDATE approval_receipts SET revoked_at="+literal(revokedApprovalAt)+" WHERE id="+literal(approvalAmbiguous);
+ runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",revokeApprovalSql]);
+ const revokedPrepare=await call("/api/publisher/jobs/"+ambiguousJobId+"/prepare",{expectedHash:ambiguousHash},"POST",token,null,{"X-Local-Test-Mock-R2":"empty"});assert.equal(revokedPrepare.status,409,JSON.stringify(revokedPrepare.data));
+ const revokedSlot=randomUUID(),revokedSlotKey="nf-revoked-approval:"+randomUUID(),revokedSlotAt=new Date(Date.now()+4*60*60*1000).toISOString();
+ const revokedSlotSql="INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES("+[revokedSlot,contentAmbiguous,"facebook",revokedSlotAt,"Africa/Johannesburg","held",revokedSlotKey,0,3,revokedApprovalAt,revokedApprovalAt].map(literal).join(",")+")";
+ runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",revokedSlotSql]);
+ const revokedCreate=await call("/api/publisher/jobs",{scheduleSlotId:revokedSlot});assert.equal(revokedCreate.status,409);
+ assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE approval_receipts SET revoked_at="+literal(new Date(Date.now()+1000).toISOString())+" WHERE id="+literal(approvalAmbiguous)]),/Wrangler rehearsal command failed/);
+ const revokedRightsAt=new Date().toISOString();
+ runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE media_rights_evidence SET revoked_at="+literal(revokedRightsAt)+" WHERE id="+literal(rightsId)]);
+ const revokedRightsSlot=randomUUID(),revokedRightsKey="nf-revoked-rights:"+randomUUID(),revokedRightsScheduled=new Date(Date.now()+5*60*60*1000).toISOString();
+ const revokedRightsSlotSql="INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES("+[revokedRightsSlot,contentSafe,"facebook",revokedRightsScheduled,"Africa/Johannesburg","held",revokedRightsKey,0,3,revokedRightsAt,revokedRightsAt].map(literal).join(",")+")";
+ runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",revokedRightsSlotSql]);
+ const revokedRightsCreate=await call("/api/publisher/jobs",{scheduleSlotId:revokedRightsSlot});assert.equal(revokedRightsCreate.status,409);
+ assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE media_rights_evidence SET revoked_at="+literal(new Date(Date.now()+1000).toISOString())+" WHERE id="+literal(rightsId)]),/Wrangler rehearsal command failed/);
+ const immutableEvent=history.data.events[0];
  assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE publisher_job_events SET details_json='{}' WHERE job_id="+literal(jobId)+" AND sequence_no="+Number(immutableEvent.sequence_no)]),/Wrangler rehearsal command failed/);
  assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DELETE FROM publisher_job_events WHERE job_id="+literal(jobId)]),/Wrangler rehearsal command failed/);
  assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DELETE FROM publisher_jobs WHERE id="+literal(jobId)]),/Wrangler rehearsal command failed/);
