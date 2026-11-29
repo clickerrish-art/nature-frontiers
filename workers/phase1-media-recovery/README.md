@@ -14,7 +14,7 @@ staging Worker, production resources, and Meta provider mutation paths.
 - The outer recovery response is captured with its HTTP status, headers, and exact body bytes, written under a unique append-only R2 run key, then read back and SHA-256 verified.
 - Structured `console.log` / `console.error` events contain run IDs and hashes, never bearer tokens or HMAC signatures.
 - The existing owner-only `NF_PUBLISHER_REHEARSAL_OWNER_TOKEN` secret is deliberately reused for this isolated Worker route; no new secret value is committed or exposed.
-- The scheduled handler delegates to the same runner. No Cron trigger is configured or added by this change. A separately authenticated `POST /__phase1-test/run` route is available for a controlled invocation.
+- No scheduled handler or Cron trigger is present. Recovery can run only through the owner-authenticated `POST /__phase1-test/run` route; the request requires the bearer token in the Authorization header and rejects query parameters.
 
 ## Five acceptance assertions
 
