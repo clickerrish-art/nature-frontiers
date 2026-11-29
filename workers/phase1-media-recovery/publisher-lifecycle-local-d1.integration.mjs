@@ -127,9 +127,12 @@ try{
  const claimed=await call("/api/publisher/jobs/"+jobId+"/claim",{expectedHash:payloadSha256,workerId:"cloudflare-build-rehearsal",leaseSeconds:120});assert.equal(claimed.status,200,JSON.stringify(claimed.data));
  const leaseToken=claimed.data.leaseToken,workerRunId=claimed.data.workerRunId;
  assert.ok(workerRunId);
+ const wrongLease=await call("/api/publisher/jobs/"+jobId+"/reserve-attempt",{expectedHash:payloadSha256,leaseToken:"wrong-lease-token"});assert.equal(wrongLease.status,403);
  const reserved=await call("/api/publisher/jobs/"+jobId+"/reserve-attempt",{expectedHash:payloadSha256,leaseToken});assert.equal(reserved.status,201,JSON.stringify(reserved.data));
  assert.equal(reserved.data.workerRunId,workerRunId);
+ const releaseReserved=await call("/api/publisher/jobs/"+jobId+"/release",{expectedHash:payloadSha256,leaseToken});assert.equal(releaseReserved.status,409);
  const interrupted=await call("/api/publisher/jobs/"+jobId+"/interrupt",{expectedHash:payloadSha256,leaseToken});assert.equal(interrupted.status,200,JSON.stringify(interrupted.data));
+ const deniedRecovery=await call("/api/publisher/jobs/"+jobId+"/recover",{expectedHash:payloadSha256});assert.equal(deniedRecovery.status,409);
  const recovered=await call("/api/publisher/jobs/"+jobId+"/recover",{expectedHash:payloadSha256,confirmNoProviderDispatch:true});assert.equal(recovered.status,200,JSON.stringify(recovered.data));
  assert.equal(recovered.data.job.status,"retry_wait");assert.equal(recovered.data.providerMutation,false);
  const history=await call("/api/publisher/jobs/"+jobId+"/history",undefined,"GET");assert.equal(history.status,200);
