@@ -70,10 +70,11 @@ assert.equal(calls[2].body.platform_post_id, "meta-post-001");
 assert.throws(() => createDurablePublisherApi({
   baseUrl: "http://publisher.example", publisherSecret, publisherId, ownerSecret, ownerId
 }), /trusted HTTPS/);
-assert.throws(() => createDurablePublisherApi({
+const longLifetimeApi = createDurablePublisherApi({
   baseUrl: "https://publisher.example", publisherSecret, publisherId, ownerSecret, ownerId,
   tokenLifetimeSeconds: 901
-}).getContent("nf-test-001"), /between 1 and 900/);
+});
+await assert.rejects(() => longLifetimeApi.getContent("nf-test-001"), /between 1 and 900/);
 assert.throws(() => createDurablePublisherApi({
   baseUrl: "https://publisher.example", publisherSecret, publisherId, ownerSecret: publisherSecret, ownerId
 }), /must be distinct/);
