@@ -191,6 +191,11 @@ async function resolveApiPrincipal(request, env) {
   const configured = API_ROLE_CONFIG.map((entry) => ({
     ...entry, secret: env[entry.token], actor: env[entry.identity]
   }));
+  const recoveryOwnerSecret = env.PUBLISHER_OWNER_RECOVERY_SECRET;
+  const recoveryOwnerId = env.PUBLISHER_OWNER_RECOVERY_ID;
+  if (recoveryOwnerSecret !== undefined || recoveryOwnerId !== undefined) {
+    configured.push({ role: "owner", secret: recoveryOwnerSecret, actor: recoveryOwnerId });
+  }
   if (configured.some((entry) => typeof entry.secret !== "string" || entry.secret.length < 32 ||
       typeof entry.actor !== "string" || !entry.actor.trim() || entry.actor.length > 200)) {
     return { error: "publisher_api_not_configured", status: 503 };
@@ -205,8 +210,15 @@ async function resolveApiPrincipal(request, env) {
   let claims;
   try { claims = JSON.parse(new TextDecoder().decode(payloadBytes)); }
   catch { return { error: "unauthorized", status: 401 }; }
-  const entry = configured.find((candidate) => candidate.role === claims?.role);
-  if (!entry || !(await verifyPublisherJwt(supplied, entry))) return { error: "unauthorized", status: 401 };
+  const candidates = configured.filter((candidate) => candidate.role === claims?.role);
+  let entry = null;
+  for (const candidate of candidates) {
+    if (await verifyPublisherJwt(supplied, candidate)) {
+      entry = candidate;
+      break;
+    }
+  }
+  if (!entry) return { error: "unauthorized", status: 401 };
   return { role: entry.role, actor: entry.actor, tokenId: claims.jti };
 }
 
@@ -677,14 +689,15 @@ async function handlePublisherApi(request, env) {
       const results = await apiBatch(env, [
         apiStatement(env, "UPDATE publication_attempts SET state = ?, platform_post_id = ?, finished_at = ?, error_code = ? WHERE id = ? AND state IN ('reserved','ambiguous')",
           [body.outcome, remoteId, finishedAt, typeof body.error_code === "string" ? body.error_code.slice(0, 128) : null, attemptId]),
-        apiStatement(env, "UPDATE content_targets SET status = ?, platform_media_id = ?, published_at = ? WHERE content_id = ? AND platform = ? AND EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
+        apiStatement(env, "UPDATE content_targets SET status = ?, platform_media_id = ?, published_at = ? WHERE changes() = 1 AND content_id = ? AND platform = ? AND EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
           [targetStatus, remoteId, body.outcome === "confirmed" ? timestamp : null, attempt.content_id, attempt.platform, attemptId, body.outcome]),
-        apiStatement(env, "UPDATE content_items SET status = ?, updated_at = ? WHERE id = ? AND status IN ('publishing','held') AND EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
+        apiStatement(env, "UPDATE content_items SET status = ?, updated_at = ? WHERE changes() = 1 AND id = ? AND status IN ('publishing','held') AND EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
           [contentStatus, timestamp, attempt.content_id, attemptId, body.outcome]),
-        apiStatement(env, "INSERT INTO audit_events (id, event_type, content_id, actor, details_json, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
+        apiStatement(env, "INSERT INTO audit_events (id, event_type, content_id, actor, details_json, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM publication_attempts WHERE id = ? AND state = ?)",
           [crypto.randomUUID(), "publication." + body.outcome, attempt.content_id, principal.actor, JSON.stringify({ reservation_id: attemptId, platform: attempt.platform, platform_post_id: remoteId, error_code: body.error_code || null }), timestamp, attemptId, body.outcome])
       ]);
-      if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1 || results[2]?.meta?.changes !== 1) {
+      if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1 ||
+          results[2]?.meta?.changes !== 1 || results[3]?.meta?.changes !== 1) {
         return json({ ok: false, error: "reconciliation_state_conflict" }, 409);
       }
       return json({ ok: true, reservation_id: attemptId, state: body.outcome, content_status: contentStatus });
