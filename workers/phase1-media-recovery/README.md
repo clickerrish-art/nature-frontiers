@@ -69,7 +69,7 @@ Commit `e2c5913d7c98615fb5cedcabd497d432d6623d9c` was the exact PR head when the
 - Publishing safety workflow: run `46279140824`, conclusion `success`.
 - Staging Meta OAuth validation: run `46279140832`, conclusion `success`.
 
-These are GitHub Actions results for that exact source commit. They establish offline CI only; they do not establish deployed v21 equivalence, live D1 schema parity, Cloudflare runtime behavior, or deployment readiness. The latest reviewed PR head is `e2c5913d7c98615fb5cedcabd497d432d6623d9c`; any subsequent commit requires fresh exact-head CI evidence.
+These are GitHub Actions results for that exact source commit. They establish offline CI only; they do not establish deployed v21 equivalence, live D1 schema parity, Cloudflare runtime behavior, or deployment readiness. The CI results above apply only to `e2c5913d7c98615fb5cedcabd497d432d6623d9c`. The follow-up documentation commit `e2f3396d47cae9cccf68fefe3c911bf9242f2b32` is the current PR head and has its own GitHub Actions runs in progress; do not attribute the earlier passing results to that newer commit.
 
 ### Distinct deployed Worker identities
 
