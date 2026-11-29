@@ -51,7 +51,7 @@ export async function executeInstagramDurablePublication({
   if (!item || item.id !== contentId || !recoverable ||
       item.caption !== caption || item.caption_sha256 !== gate.caption_sha256 ||
       item.media_sha256 !== gate.media_sha256[0].toLowerCase()) {
-    throw new Error("Durable Instagram content must be approved or have the exact matching reserved attempt with unchanged hashes.");
+    throw new Error("Durable Instagram content must be approved or have the exact matching reserved attempt with exact caption and media hashes.");
   }
   const circuit = await durableApi.getCircuitBreaker();
   if (circuit?.open === true) throw new Error("Meta circuit breaker is open; manual owner review is required.");
