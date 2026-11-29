@@ -32,10 +32,12 @@ function fixture({ replay = false, open = false, auditFails = false, contentOver
     async reconcilePublication(event) {
       calls.push("reconcile:" + event.outcome);
       return { state: event.outcome };
-    }
+    },
+    async openCircuitBreaker(event) { calls.push("circuit-open:" + event.reason); return { open: true }; }
   };
-  const runCampaign = async () => {
+  const runCampaign = async ({ onProviderError } = {}) => {
     calls.push("provider-workflow");
+    if (providerError) await onProviderError?.(providerError);
     if (runThrows) throw new Error("provider timeout");
     return runResult ?? { ok: true, status: "published", mediaId: "ig-media-123", permalink: "https://www.instagram.com/p/example/" };
   };
