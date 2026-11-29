@@ -40,3 +40,52 @@ Scope: Nature Frontiers Facebook + Instagram automation only. No SonicVhibez cha
 ## Next exact action
 
 Inspect the new exact-head publisher Worker validation run for `d2cf23d1e339a2e7607091efdae79abfda2f592c`. If A passes, proceed to the remaining publisher API regression failures and D1 schema reconciliation; do not start D/E integration until A–C are verified.
+
+
+## 2026-11-29 baseline refresh and Gate 1 owner-recovery concurrency
+
+This section supersedes the earlier "Next exact action" above. Historical records above are retained.
+
+### Gate 0 — PASS at baseline `a6b88b0abc2a57536dae020c6fe99673fb126d6a`
+
+- Repository: `clickerrish-art/nature-frontiers`; working branch: `codex/nf-durable-publisher-api`.
+- PR #30 verified OPEN, DRAFT and UNMERGED; base `codex/instagram-unified-login-setup`; baseline head exactly `a6b88b0abc2a57536dae020c6fe99673fb126d6a`.
+- Exact-head Worker validation run `46309660817`, job `141492952946`: PASS. Steps 4–21 completed successfully, including catalogue validation, migration planner/D1 contracts, Worker and adapter syntax, durable publisher API/FB/IG adapters, disposable local-D1 lifecycle, migration rollback, health/media/webhook routes, content/rights/approval/reservation API, Instagram contracts, cross-platform gate, fail-closed controls and credential-exposure check.
+- Exact-head read-only Meta OAuth run `46309660795`, job `141492952545`: PASS, steps 4–5.
+- Exact-head offline media handoff run `46309660756`, job `141492952927`: PASS, step 4.
+- Exact-head gated publishing run `46309660812`: safety job `141492953348` PASS, steps 4–18; Facebook offline contract job `141493020304` step 4 PASS and live Page adapter step 5 SKIPPED; Instagram offline contract job `141493055346` step 4 PASS and live publisher step 5 SKIPPED; read-only SUAT job `141493020331` step 5 SKIPPED. Skipped jobs remain SKIPPED, not PASS.
+- User-designated run `46309654970` completed successfully, but was not returned among the workflow runs associated with baseline SHA `a6b88b0...`; it is retained as historical successful evidence, not exact-head proof.
+- No live Meta publishing, deployment, or remote D1/R2 mutation was performed during this baseline refresh. No changes were made to `main`.
+
+### Gate 1 — IMPLEMENTED; final exact-head CI pending
+
+**Root cause fixed:** concurrent owner recovery could read the same ambiguous attempt. The attempt row update was conditional, but later statements in the D1 batch depended only on the resulting state. A losing request could therefore return a conflict after creating a duplicate confirmation audit event.
+
+**Implementation:**
+- Commit `a08961ab344feed7310b187588578a5ac20bdad3`: dependent target, content and audit writes are now gated by `changes() = 1` from the immediately preceding conditional state transition; success requires all four writes to affect exactly one row. A competing transition returns HTTP 409 without downstream writes. Adds optional second distinct owner identity configuration, validated with the same secret-strength and identity uniqueness checks.
+- Commit `9810e165c3ea6c4b014160f085ab83ca91fbcdb6`: adds two-owner concurrent recovery regression assertions, including one HTTP 200, one HTTP 409, winning remote ID and exactly one confirmation audit event attributed to the winning owner.
+- Commit `135c5470c042b9c82af9bccda3a9e1e57c16493d`: makes the race deterministic with a test-only barrier that holds both owner requests until both have read the same ambiguous attempt.
+- Test file: `workers/nature-frontiers-publisher/worker-api.test.mjs`.
+- Exact final source HEAD before this ledger update: `135c5470c042b9c82af9bccda3a9e1e57c16493d`.
+- Status remains NOT_TESTED until the Worker validation workflow passes on the exact final HEAD including this ledger update. Do not infer PASS from the baseline workflow.
+
+### Remaining gate statuses at this ledger revision
+
+| Gate | Status | Evidence / blocker | Next action |
+|---|---|---|---|
+| 0 — Baseline | PASS | Exact baseline PR metadata and exact-head CI above. | No repeat unless source or PR metadata changes. |
+| 1 — Concurrency and recovery | NOT_TESTED | Implementation and deterministic two-owner regression committed; exact-head CI pending. | Inspect final-head Worker validation job and logs. |
+| 2 — Durable state and adapters | NOT_TESTED | Baseline adapter contract tests pass; all D1/compare-and-swap failure windows are not yet proven. | After Gate 1 passes, continue the full durable-state matrix. |
+| 3 — Scheduling and orchestration | NOT_TESTED | Durable production scheduler, lock lifecycle and restart recovery not fully verified. | Implement after Gate 2. |
+| 4 — Platform capabilities | NOT_TESTED | Facebook media formats beyond Page text and unsupported Instagram formats remain out of scope unless explicitly implemented. | Complete the capability matrix and avoid unsupported claims. |
+| 5 — Cloudflare deployment readiness | BLOCKED | No dedicated live deployment/environment evidence; do not reuse recovered staging DB. | Establish an isolated authorized deployment target and migration provenance. |
+| 6 — Meta authentication | NOT_TESTED | OAuth scope-isolation CI passed; live Page identity/token and Instagram SUAT checks remain skipped or unverified. | Perform read-only checks only when configured credentials are available. |
+| 7 — Campaign/media readiness | BLOCKED | Campaign/product/asset human approval, final hashes and rights evidence remain incomplete. | Prepare and review actual owner-approved assets. |
+| 8 — End-to-end dry run | NOT_TESTED | Complete integrated Facebook then Instagram dry-run not established. | Run after Gates 1–7. |
+| 9 — Controlled live verification | SKIPPED | No explicit live-publication authorization; no live Meta request. | Requires separate explicit owner authorization after all prior gates pass. |
+| 10 — Monitoring/operations | NOT_TESTED | Full operational alerting and recovery evidence not yet complete. | Verify after integration and isolated deployment readiness. |
+| 11 — Final acceptance | BLOCKED | Multiple gates remain NOT_TESTED/BLOCKED/SKIPPED. | No acceptance claim until every required condition is evidenced. |
+
+### Next exact action
+
+Inspect the durable publisher Worker validation workflow triggered by the final ledger commit. Verify the deterministic two-owner recovery test on that exact HEAD, including both HTTP statuses, final attempt state, remote ID and single audit row. Capture exact run/job/step evidence; if it fails, diagnose from logs, fix the root cause and add regression coverage before rerunning.
