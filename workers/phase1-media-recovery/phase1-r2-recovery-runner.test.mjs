@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import worker, { captureWorkerResponse, runPhase1Recovery } from "./publisher-media-rehearsal-entry.js";
 import { createPhase1RecoveryHandler } from "./phase1-r2-recovery-test.js";
+import mediaWorker from "../phase1-media-worker/worker.js";
 
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 
@@ -121,6 +122,34 @@ test("internal recovery endpoint requires POST, header authentication and a nonc
  assert.equal(wrongAuth.status,401);
 });
 
-test("Phase 1 recovery runner exposes no unattended scheduled execution path",()=>{
- assert.equal(worker.scheduled,undefined);
+test("publisher and media Worker entrypoints expose no unattended scheduled execution path",()=>{
+ assert.equal(worker.scheduled,undefined,"publisher recovery entrypoint must not export scheduled()");
+ assert.equal(mediaWorker.scheduled,undefined,"media Worker entrypoint must not export scheduled()");
+});
+
+test("runner preflight failures occur before media retrieval or recovery-record writes",async()=>{
+ const expectedHash=await sha(original);
+ const missingFixture=makeEnvironment(expectedHash);
+ missingFixture.bucket.objects.delete(KEY);
+ let mediaCalls=0;
+ const originalFetch=missingFixture.env.MEDIA_WORKER.fetch;
+ missingFixture.env.MEDIA_WORKER.fetch=async request=>{
+  mediaCalls++;
+  return originalFetch(request);
+ };
+ await assert.rejects(
+  runPhase1Recovery(missingFixture.env,"preflight_missing_fixture"),
+  /recovery fixture is missing/
+ );
+ assert.equal(mediaCalls,0,"missing fixture must fail before media service invocation");
+ assert.equal(missingFixture.bucket.objects.size,0,"missing fixture must not create a recovery record");
+
+ const missingSecret=makeEnvironment(expectedHash);
+ delete missingSecret.env.MEDIA_STREAM_HMAC_SECRET;
+ await assert.rejects(
+  runPhase1Recovery(missingSecret.env,"preflight_missing_secret"),
+  /Media stream signing secret is unavailable/
+ );
+ assert.equal(missingSecret.bucket.objects.size,1,"missing signing secret must not mutate the fixture or write a result");
+ assert.equal(await sha(missingSecret.bucket.objects.get(KEY)),expectedHash);
 });
