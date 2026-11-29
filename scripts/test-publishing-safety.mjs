@@ -60,7 +60,9 @@ if (workflow.includes("github.ref == 'refs/heads/main'") &&
     workflow.includes("Run offline durable Instagram publisher contract (pull requests only)") &&
     !workflow.includes("INSTAGRAM_STATE_BRANCH") &&
     instagramRunner.includes('process.env.GITHUB_REF_NAME !== "main"') &&
-    instagramRunner.includes('const stateBranch = "instagram-publishing-state";')) {
+    instagramRunner.includes('createDurableInstagramStateStore') &&
+    !instagramRunner.includes('createGitHubInstagramStateStore') &&
+    !instagramRunner.includes('instagram-publishing-state')) {
   console.log("PASS: PR jobs execute offline publisher contracts while live publishers remain main-only and secrets stay in live steps");
 } else {
   failed++;

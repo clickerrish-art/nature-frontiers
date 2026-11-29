@@ -10,7 +10,7 @@ const schemaColumns = {
   content_items: ["caption_sha256"],
   approvals: ["caption_sha256"],
   review_evidence: ["caption_sha256"],
-  publication_attempts: ["caption_sha256", "media_sha256", "account_id"]
+  publication_attempts: ["caption_sha256", "media_sha256", "account_id", "provider_phase", "provider_container_id"]
 };
 const env = {
   DB: { prepare: (sql) => ({ all: async () => {
@@ -45,6 +45,15 @@ const missingCaptionColumnHealth = await worker.fetch(makeRequest("/health"), {
   } }) }
 });
 assert.equal(missingCaptionColumnHealth.status, 503);
+const missingProviderProgressHealth = await worker.fetch(makeRequest("/health"), {
+  ...env,
+  DB: { prepare: (sql) => ({ all: async () => {
+    if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
+    const table = sql.match(/^PRAGMA table_info\\((\\w+)\\)$/)?.[1];
+    return { results: (schemaColumns[table] || []).filter((name) => !(table === "publication_attempts" && name === "provider_phase")).map((name) => ({ name })) };
+  } }) }
+});
+assert.equal(missingProviderProgressHealth.status, 503, "health must fail closed until the Instagram progress migration is present");
 const incompleteHealthBody = await incompleteHealth.json();
 assert.equal(incompleteHealthBody.status, "degraded");
 assert.equal(incompleteHealthBody.database, "schema_incomplete");

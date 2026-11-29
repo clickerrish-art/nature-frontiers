@@ -749,7 +749,7 @@ export default {
           content_items: ["caption_sha256"],
           approvals: ["caption_sha256"],
           review_evidence: ["caption_sha256"],
-          publication_attempts: ["caption_sha256", "media_sha256", "account_id"]
+          publication_attempts: ["caption_sha256", "media_sha256", "account_id", "provider_phase", "provider_container_id"]
         };
         const tableRows = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('content_items','approvals','audit_events','content_targets','media_rights','media_evidence','review_evidence','publication_attempts','meta_webhook_events','publisher_provider_audit','publisher_circuit_breaker')").all();
         const foundTables = new Set((tableRows?.results || []).map((row) => row.name));
