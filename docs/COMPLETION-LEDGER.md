@@ -174,3 +174,68 @@ Exact-head verification on commit 412eef317d597967a626565e01a6eda32547a00f:
 ### Next exact action — Gate 3
 
 Inspect the existing scheduled workflow, publisher job/lease tables, worker claim/release/reaper paths and current D1 API. Build one integrated offline test sequence covering scheduled job selection, owner-scoped lock acquisition, idempotent claim, lease expiry, safe retry/backoff, owner-only release, process restart and ambiguous-attempt handling. Preserve the no-live-DB/no-live-Meta boundaries. Do not repeat the completed Gate 1 or Gate 2 suites except as regression tests on the final exact head.
+
+
+## 2026-11-29 — Gate 3 scheduled lifecycle and Gate 4 media capability evidence
+
+This section supersedes the Gate 3 "Next exact action" above. No deployment or Cron trigger was created.
+
+### Gate 3 — PASS (isolated plan-only / local D1)
+
+Implementation commit: 098c73c418f3a711546e48cd286beb5498704c80.
+
+- Added workers/phase1-media-recovery/publisher-scheduler-plan-only.mjs as a separate scheduled-event wrapper around the existing D1 planner and lease maintenance functions.
+- The wrapper requires NF_DURABLE_PUBLISHER_PLAN_ONLY=true, the exact pinned rehearsal D1 target, and the existing safe system controls/migration ledger. It runs planner then lease maintenance, uses ctx.waitUntil, and always reports dispatchEnabled=false and providerMutation=false.
+- It is not wired into the publisher API fetch Worker, has no Cron trigger/configuration, and has not been deployed.
+- The local-D1-only /__local_test/scheduler-cycle route invokes the scheduled handler inside the ephemeral integration harness; it is unavailable in the normal rehearsal/production entrypoints.
+- Unit tests verify disabled behavior, invalid-time rejection, wrong-target rejection, zero D1 writes for an empty plan, and waitUntil registration.
+- The full local-D1 integration now invokes the scheduled event (not a direct planner HTTP call) and then exercises schedule selection, job idempotency, exact-hash approval, owner-scoped job listing, concurrent claim (one winner/one conflict), lease ownership/release, attempt reservation, interruption, owner no-dispatch recovery, lease reaping, backoff/attempt limits, append-only event sequence, restart persistence and expiry/supersession boundaries.
+
+**Exact-head verification on 098c73c418f3a711546e48cd286beb5498704c80:**
+- Push Worker validation run 46314152450, run number 702, job worker-and-platform-safety ID 141507058123: PASS; steps 4–21 all successful.
+- PR Worker validation run 46314147233: PASS; steps 4–21 all successful.
+- The disposable local-D1 integration summary explicitly reports scheduledPlanner=PASS, ownerScopedJobListing=PASS, persistentIdempotency=PASS, concurrentClaim=PASS (one winner, one conflict), ownerRelease=PASS, scheduledLeaseRecovery=PASS, scheduledAmbiguousReconciliation=PASS, workerRestartPersistence=PASS, providerMutation=false.
+- The full 19-migration clean-bootstrap fixture was checksum-verified and applied only to Wrangler local D1. Migration failure atomicity and corrected replay passed. No remote D1/R2 was queried or changed.
+
+### Gate 4 — PASS (offline media/capability matrix); live provider behavior remains unverified
+
+The same exact-head local-D1 run 46314152450 / job 141507058123 verified four media/platform combinations using actual FFmpeg/ffprobe-generated media bytes and the Worker-native media preparation adapters:
+
+| Platform | Content type | Actual decode | Worker preparation |
+|---|---|---|---|
+| Facebook | Feed image (PNG) | PASS | HTTP 200, exact SHA-256 |
+| Facebook | Reel (H.264 MP4) | PASS | HTTP 200, exact SHA-256 |
+| Instagram | Feed image (JPEG) | PASS | HTTP 200, exact SHA-256 |
+| Instagram | Reel (H.264 MP4) | PASS | HTTP 200, exact SHA-256 |
+
+- Corrupt media was rejected by FFmpeg as expected.
+- Missing private object returned 404; mismatched object hash returned 409; incorrect expected hash returned 409 for all four formats.
+- The dispatch route returned 404. Every preparation case reported providerMutation=false.
+- This is real media decoding and local-D1 Worker adapter evidence, not a Meta provider upload/publish test.
+
+### Companion workflows on the same exact source SHA
+
+- Gated publishing run 46314152472: safety tests and offline contracts passed. Live Facebook Page adapter, live Instagram publisher and Unified Login SUAT were SKIPPED.
+- Meta OAuth scope-isolation run 46314152430: PASS.
+- Exact-hash offline media handoff run 46314152494: PASS.
+
+### Updated remaining gate statuses
+
+| Gate | Status | Evidence / blocker | Next action |
+|---|---|---|---|
+| 0 — Baseline and PR boundaries | PASS | PR #30 open/draft/unmerged; main untouched. | Preserve. |
+| 1 — Concurrency and recovery | PASS | Exact-head deterministic two-owner recovery and atomic D1 batch tests passed. | Regression only. |
+| 2 — Durable state and adapters | PASS — offline | D1 Instagram progress phases, confirmed-container resume and ambiguous-state hold passed. | Regression only. |
+| 3 — Scheduling and orchestration | PASS — isolated plan-only/local D1 | Scheduled planner + lease maintenance, job lifecycle, owner release, recovery and restart passed. No Cron/deployment. | Keep schedule disabled until Gate 5 authorization. |
+| 4 — Platform capabilities | PASS — offline | Four-format real media decode and adapter matrix passed; provider mutation disabled. | Live provider capability remains unverified. |
+| 5 — Cloudflare deployment readiness | BLOCKED | No authorized target for the current publisher Worker and historical remote D1 migration lineage is not proven; no deployment authorization/cost confirmation. | Complete source/local-D1 compatibility preflight; do not deploy or mutate remote resources. |
+| 6 — Meta authentication | PARTIAL / NOT TESTED LIVE | OAuth scope-isolation passed; live Page/Instagram identity and Unified Login SUAT were skipped. | Read-only checks only when valid credentials and authorization exist. |
+| 7 — Campaign/media readiness | BLOCKED | Final real campaign assets, exact rights evidence and owner approvals are not established by synthetic local fixtures. | Obtain/verify actual owner-approved assets and platform-specific rights. |
+| 8 — Integrated end-to-end dry run | NOT_TESTED | Planner/lease/media preparation and publisher contracts pass separately; full current Facebook and Instagram campaign execution through one integrated job remains unproven. | Build one no-provider-mutation dry-run across the actual publisher entry points after Gate 5–7 prerequisites. |
+| 9 — Controlled live verification | SKIPPED | No explicit owner authorization for live publishing. | Separate authorization required after prior gates. |
+| 10 — Monitoring/operations | NOT_TESTED | Production alerting, deployed telemetry and operator response evidence incomplete. | Verify after authorized isolated deployment. |
+| 11 — Final acceptance | BLOCKED | Gates 5–10 remain blocked, partial, untested or skipped. | Do not claim 100% or production readiness. |
+
+### Next exact action — Gate 5 source/local compatibility
+
+Build a dedicated Wrangler local-D1 harness for workers/nature-frontiers-publisher using a synthetic D1 ID, the exact migrations 0001–0007, and a local-only Worker entrypoint. Apply migrations, verify the API schema/health gate, then exercise content/rights/approval, reservation/progress, idempotency, ambiguity and owner recovery against the real local D1 binding. Keep the harness free of account IDs, remote D1 IDs, R2 bindings, Meta secrets, Cron triggers and provider dispatch. This improves Cloudflare D1 compatibility evidence but does not clear remote deployment authorization or historical staging/production provenance.
