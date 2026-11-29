@@ -195,7 +195,16 @@ try{
   const retryClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"max-attempts-worker"});assert.equal(retryClaim.status,200,JSON.stringify(retryClaim.data));
   const maxAttemptRejected=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:retryClaim.data.leaseToken});assert.equal(maxAttemptRejected.status,409);
   const retryRelease=await call("/api/publisher/jobs/"+ambiguousJobId+"/release",{expectedHash:ambiguousHash,leaseToken:retryClaim.data.leaseToken});assert.equal(retryRelease.status,200,JSON.stringify(retryRelease.data));
-const isolated=await call("/api/system/status",undefined,"GET");assert.equal(isolated.status,404);
+const immutableEvent=history.data.events[0];
+ assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE publisher_job_events SET details_json='{}' WHERE job_id="+literal(jobId)+" AND sequence_no="+Number(immutableEvent.sequence_no)]),/Wrangler rehearsal command failed/);
+ assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DELETE FROM publisher_job_events WHERE job_id="+literal(jobId)]),/Wrangler rehearsal command failed/);
+ assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DELETE FROM publisher_jobs WHERE id="+literal(jobId)]),/Wrangler rehearsal command failed/);
+ assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE worker_runs SET worker_id='tampered' WHERE publisher_job_id="+literal(jobId)]),/Wrangler rehearsal command failed/);
+ assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DELETE FROM publication_attempts WHERE publisher_job_id="+literal(jobId)]),/Wrangler rehearsal command failed/);
+ const finalHistory=await call("/api/publisher/jobs/"+jobId+"/history",undefined,"GET");assert.equal(finalHistory.status,200);
+ assert.equal(new Set(finalHistory.data.events.map(x=>x.sequence_no)).size,finalHistory.data.events.length);
+ assert.deepEqual(finalHistory.data.events.map(x=>x.sequence_no),finalHistory.data.events.map((_,i)=>i+1),"event sequence must be contiguous");
+ const isolated=await call("/api/system/status",undefined,"GET");assert.equal(isolated.status,404);
  await stopWorker();
  const restartedHealth=await startWorker();
  assert.equal(restartedHealth.status,"ready");
@@ -203,7 +212,7 @@ const isolated=await call("/api/system/status",undefined,"GET");assert.equal(iso
  assert.equal(persisted.status,200,JSON.stringify(persisted.data));
  assert.ok(persisted.data.events.length>=history.data.events.length,"job/event history must survive Worker restart");
  assert.ok(persisted.data.events.some(x=>x.event_type==="attempt.reserved"));
- console.log(JSON.stringify({status:"PASS",target:DB,execution:"Wrangler local D1 only",migrationCount:19,migrationHashes:"PASS",health:"PASS",missingBearer:"401",invalidBearer:"401",create:"PASS",scheduledPlanner:"PASS",ownerScopedJobListing:"PASS",persistentIdempotency:"PASS",exactHashApproval:"PASS",concurrentClaim:"PASS (one winner, one conflict)",d1BatchRollback:"PASS",workerRunPersistence:"PASS",attemptWorkerRunBinding:"PASS",attemptReservation:"PASS",interruption:"PASS",ownerReconciliation:"PASS",appendOnlyHistory:"PASS",scheduledLeaseRecovery:"PASS",scheduledAmbiguousReconciliation:"PASS",workerRestartPersistence:"PASS",providerMutation:false,jobStatus:recovered.data.job.status,eventCount:persisted.data.events.length}));
+ console.log(JSON.stringify({status:"PASS",target:DB,execution:"Wrangler local D1 only",migrationCount:19,migrationHashes:"PASS",health:"PASS",missingBearer:"401",invalidBearer:"401",foreignOwner:"403",wrongPayloadHash:"409",invalidWorkerId:"400",create:"PASS",scheduledPlanner:"PASS",ownerScopedJobListing:"PASS",persistentIdempotency:"PASS",exactHashApproval:"PASS",concurrentClaim:"PASS (one winner, one conflict)",claimBatchRollback:"PASS",attemptBatchRollback:"PASS",interruptionBatchRollback:"PASS",d1BatchRollback:"PASS",workerRunPersistence:"PASS",attemptWorkerRunBinding:"PASS",attemptReservation:"PASS",wrongLeaseToken:"403",releaseReservedAttempt:"409",ownerRelease:"PASS",staleLeaseToken:"403",cancelTerminalProtection:"PASS",maxAttemptsEnforced:"PASS",ownerReconciliation:"PASS",appendOnlyHistory:"PASS",eventSequenceContiguous:"PASS",scheduledLeaseRecovery:"PASS",scheduledAmbiguousReconciliation:"PASS",workerRestartPersistence:"PASS",providerMutation:false,jobStatus:recovered.data.job.status,eventCount:finalHistory.data.events.length}));
 }catch(error){
  console.error("Local publisher D1 integration failed:",String(error));
  if(stderr)console.error(stderr.slice(-3000));
