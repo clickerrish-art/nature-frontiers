@@ -52,6 +52,12 @@ jobs:
         run: for file in workers/phase1-media-recovery/*.js workers/phase1-media-worker/*.js; do node --check "$file"; done
       - name: Test header-authenticated Phase 1 media recovery runner (in-memory only)
         run: npm run test:phase1-recovery
+      - name: Verify zero-cost FFmpeg media decoder is available
+        run: |
+          command -v ffmpeg
+          command -v ffprobe
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
       - name: Run exact-source durable publisher lifecycle against disposable local D1
         run: |
           node --check workers/phase1-media-recovery/publisher-lifecycle-local-d1-test-entry.js
