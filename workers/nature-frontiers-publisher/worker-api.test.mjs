@@ -310,7 +310,7 @@ assert.equal(conflictingConfirmation.status, 409);
 
 // Exercise the same integrated lifecycle for the Instagram destination.
 const igMediaHash = "c".repeat(64);
-const igCaption = "Instagram wildlife Reel with licensed-footage disclosure.";
+const igCaption = "Instagram wildlife Reel with licensed-footage disclosure. Footage: Creator via Pexels.";
 const igCaptionHash = createHash("sha256").update(igCaption).digest("hex");
 const igCreated = await call("/api/content", "POST", {
   id: "ig-crocodile-reel-001", content_type: "reel", caption: igCaption,
