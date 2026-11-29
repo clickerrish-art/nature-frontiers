@@ -39,6 +39,12 @@ Do not wire the rehearsal lifecycle into the recovered staging entrypoint as a s
 
 The isolated lifecycle entrypoint has a dedicated offline regression suite covering fetch-only exports, fail-closed health, missing/incorrect owner credentials, rejection of query-string credentials, and disabled planner/maintenance behavior without the exact plan-only gate. These tests do not call Cloudflare, D1, R2 or Meta.
 
+### Distinct deployed Worker identities
+
+Do not conflate the isolated publisher test Worker with the recovered Nature Frontiers staging Worker. The isolated test deployment was reported as version 21 and its bundle was previously observed to contain a `scheduled()` handler. The separate `nature-frontiers-staging` deployment was recovered as version 25; its captured resource metadata lists only the `fetch` event handler, and its source snapshot has a different seven-module entrypoint bundle. The version-25 finding does not clear the version-21 mismatch.
+
+The proposed isolated source entrypoints reviewed here are `publisher-media-rehearsal-entry.js` and `phase1-media-worker/worker.js`; both expose fetch-only handlers. Regression coverage now asserts the absence of both `scheduled` and `queue` handlers on these entrypoints, as well as on the separate durable lifecycle rehearsal entrypoint. This is source-level evidence only and is not a byte-for-byte deployed v21 comparison.
+
 ## Deployed-version reconciliation status
 
 A previous read-only inspection of the isolated publisher deployment (version 21) found that its deployed bundle still contained a `scheduled()` handler, even though no Cron trigger was attached at that time. The source-controlled entrypoint in this directory does not contain that handler. **This source/deployment mismatch is not resolved in the live Worker**: no deployment or live invocation was performed because the zero-cost impact of Cloudflare operations has not been established. Treat the deployed version as NOT_RECONCILED until a separately authorized, cost-verified deployment can replace it. Do not attach a Cron trigger. The source-level regression test prevents the unsafe handler from being reintroduced into this branch.
