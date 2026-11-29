@@ -222,7 +222,7 @@ function requiredApiRoles(parts, method) {
   if (parts.length === 3 && parts[1] === "meta" && parts[2] === "circuit-breaker" && method === "GET") return ["publisher", "owner"];
   if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "open" && method === "POST") return ["publisher"];
   if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "reset" && method === "POST") return ["owner"];
-  if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "reconcile" && method === "POST") return ["owner"];
+  if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "reconcile" && method === "POST") return ["publisher", "owner"];
   return [];
 }
 
@@ -665,6 +665,7 @@ async function handlePublisherApi(request, env) {
         }
         return json({ ok: false, error: "confirmed_publication_is_immutable" }, 409);
       }
+      if (principal.role === "publisher" && attempt.state !== "reserved") return json({ ok: false, error: "owner_reconciliation_required" }, 403);
       if (!["reserved", "ambiguous"].includes(attempt.state)) return json({ ok: false, error: "publication_attempt_not_reconcilable" }, 409);
       const remoteId = body.platform_post_id || null;
       if (body.outcome === "confirmed" && (typeof remoteId !== "string" || !remoteId.trim() || remoteId.length > 256)) {
