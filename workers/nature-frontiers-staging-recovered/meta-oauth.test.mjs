@@ -64,9 +64,9 @@ test("Meta OAuth callback is blocked before state consumption, token exchange or
 
 test("read-only Facebook identity verification uses Graph GET and requires only read permissions and ANALYZE task", async () => {
   const pageToken = "existing-read-only-page-token";
-  const sealed = await sealToken(pageToken, encryptionSecret, "connection-1:page-123");
+  const sealed = await sealToken(pageToken, encryptionSecret, "11111111-1111-4111-8111-111111111111:page-123");
   const row = {
-    id: "connection-1",
+    id: "11111111-1111-4111-8111-111111111111",
     page_id: "page-123",
     page_name: "Nature Frontiers",
     instagram_business_account_id: null,
@@ -95,7 +95,7 @@ test("read-only Facebook identity verification uses Graph GET and requires only 
   };
   try {
     const response = await handleMetaOAuth(
-      new Request(origin + "/api/meta/connections/connection-1/verify", {
+      new Request(origin + "/api/meta/connections/11111111-1111-4111-8111-111111111111/verify", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ confirmation: "VERIFY NATURE FRONTIERS PAGE", expectedPageId: "page-123" })
@@ -117,9 +117,9 @@ test("read-only Facebook identity verification uses Graph GET and requires only 
 });
 
 test("read-only identity verification rejects write-capable Page tasks", async () => {
-  const sealed = await sealToken("existing-page-token", encryptionSecret, "connection-2:page-456");
+  const sealed = await sealToken("existing-page-token", encryptionSecret, "22222222-2222-4222-8222-222222222222:page-456");
   const row = {
-    id: "connection-2",
+    id: "22222222-2222-4222-8222-222222222222",
     page_id: "page-456",
     page_name: "Nature Frontiers",
     access_token_ciphertext: sealed.ciphertext,
@@ -143,7 +143,7 @@ test("read-only identity verification rejects write-capable Page tasks", async (
   try {
     await assert.rejects(
       handleMetaOAuth(
-        new Request(origin + "/api/meta/connections/connection-2/verify", {
+        new Request(origin + "/api/meta/connections/22222222-2222-4222-8222-222222222222/verify", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ confirmation: "VERIFY NATURE FRONTIERS PAGE", expectedPageId: "page-456" })
