@@ -149,3 +149,25 @@ The media handoff regression suite now exercises the Worker-native preparation b
 **Exact-head offline CI: PASS** — workflow [46287412605](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46287412605), tested PR merge checkout `c99cf61e705fe2c04d94f16fab7639057a5ee661` containing PR head commit `41c4d17fe0ba1293457adbe17c3353c5b24448f4`. The dedicated job reported 6 tests, 6 passed, 0 failed, 0 skipped.
 
 This is deterministic module-level evidence using an in-memory R2 double. It does **not** establish a real Cloudflare R2 binding, deployed Worker runtime decoding, public media delivery, or provider publishing. No Cloudflare R2, D1, Worker deployment, Meta API or provider mutation was used.
+
+
+## 7. Temporary Instagram media delivery revalidates the exact approval receipt
+
+A security review of the temporary Instagram feed-image endpoint found that it rechecked the approved job and current media-rights evidence, but did not independently join the exact approval receipt at media-fetch time. A signed URL could therefore remain usable until its short expiry if the receipt were revoked after preparation.
+
+The endpoint now joins `approval_receipts` by the job's exact `approval_receipt_id`, content ID, platform, approved decision, source-revision payload hash and rights-evidence hash. It also requires the receipt to remain unrevoked and unexpired at fetch time. This is in addition to the existing private-R2 object-key, media-hash, rights-scope, rights-expiry, HMAC signature and five-minute URL lifetime checks.
+
+Regression coverage:
+- Valid signed temporary Instagram media URL returns the exact bytes and matching SHA-256 response header.
+- Revoked or expired approval receipt produces a not-found response before any R2 object read.
+- The exact approval-and-rights SQL join is also executed against the disposable local D1 lifecycle fixture, verifying that the query is valid SQLite/D1 SQL and selects the current receipt.
+
+**Offline media handoff tests: PASS** — [workflow 46288050874](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46288050874), 8 tests passed, 0 failed, 0 skipped.
+
+**Exact-source full Worker/platform validation: PASS** — [workflow 46288050916](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46288050916). The full job completed every step successfully, including the disposable local D1 lifecycle harness, health/media/webhook routes, SQLite-backed content/rights/approval/reservation tests, Instagram API and media contracts, cross-platform pre-publish gate, fail-closed publishing controls, and CI credential-exposure check.
+
+**Publishing safety: PASS** — [workflow 46288050933](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46288050933). The safety suite passed; Facebook publisher, Instagram publisher and Instagram preflight remained skipped. No provider publishing occurred.
+
+**OAuth scope isolation: PASS** — [workflow 46288050881](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46288050881). The mocked/scope-isolation test passed; no live Meta OAuth or platform request was made.
+
+These results are offline/local-only verification. They do not prove a deployed Cloudflare Worker, remote D1 parity, a real R2 binding, external Instagram media-fetch behavior, or publishing permission. No deployment, remote D1/R2 mutation, provider request or publishing action was performed.
