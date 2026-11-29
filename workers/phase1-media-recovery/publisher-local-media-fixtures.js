@@ -15,7 +15,7 @@ const box = (type, payload) => join(u32(payload.length + 8), ascii(type), payloa
 const fullBox = (type, payload) => box(type, join(Uint8Array.of(0, 0, 0, 0), payload));
 
 function pngFixture() {
-  return new Uint8Array(BufferlessBase64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"));
+  return new Uint8Array(BufferlessBase64.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAD0lEQVR4nGNgYPgHRmAKABfeA/n0AEaqAAAAAElFTkSuQmCC"));
 }
 function jpegFixture() {
   const frame = join(Uint8Array.of(8), Uint8Array.of(1, 64), Uint8Array.of(1, 64), Uint8Array.of(3),
