@@ -124,6 +124,7 @@ function lifecycleDb({ job, attempt = null } = {}) {
           if (sql.includes("durable_migrations")) {
             return { durable_migrations: 4, publishing_enabled: 0, dry_run: 1, emergency_stop: 1 };
           }
+          if (sql.startsWith("SELECT ar.id FROM approval_receipts")) return { id: job?.approval_receipt_id || "test-approval-receipt" };
           if (sql.startsWith("SELECT id,schedule_slot_id")) return job;
           if (sql.startsWith("SELECT id,state,provider_mutation_started")) return attempt;
           return null;
