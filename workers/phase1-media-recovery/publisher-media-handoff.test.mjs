@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import publisherRehearsal from "./publisher-lifecycle-rehearsal-entry.js";
 import { loadApprovedPublisherMedia, prepareWorkerPublisherAdapter, dispatchWorkerPublisherAdapter } from "./publisher-media-handoff.js";
 
 test("publisher media handoff rechecks the exact current approval receipt before reading R2", async () => {
@@ -221,4 +222,139 @@ test("media handoff rejects expired rights before R2 access", async () => {
     error => error.code === "MEDIA_ASSET_NOT_ELIGIBLE" && error.status === 409
   );
   assert.equal(fixture.bucketReads, 0);
+});
+
+
+test("durable publisher prepare route reads the exact in-memory private R2 object and never dispatches", async () => {
+  const mediaSha256 = digest(PNG_BYTES);
+  const rightsEvidenceSha256 = "c".repeat(64);
+  const approvalReceiptId = "33333333-3333-4333-8333-333333333333";
+  const jobId = "11111111-1111-4111-8111-111111111111";
+  const ownerId = "nf-media-route-test-owner";
+  const ownerToken = "local-only-owner-token-with-more-than-thirty-two-bytes";
+  const payload = {
+    contentType: "feed_post",
+    caption: "Synthetic route-level media preparation fixture",
+    mediaSha256
+  };
+  const job = {
+    id: jobId,
+    schedule_slot_id: "44444444-4444-4444-8444-444444444444",
+    content_id: "22222222-2222-4222-8222-222222222222",
+    platform: "facebook",
+    owner_id: ownerId,
+    idempotency_key: "route-test-idempotency",
+    payload_json: JSON.stringify(payload),
+    payload_sha256: "d".repeat(64),
+    source_payload_sha256: "b".repeat(64),
+    approval_receipt_id: approvalReceiptId,
+    rights_evidence_sha256: rightsEvidenceSha256,
+    plan_only: 1,
+    status: "approved",
+    approved_by: ownerId,
+    approved_at: new Date().toISOString(),
+    lease_generation: 0,
+    attempt_count: 0,
+    max_attempts: 3,
+    recovery_count: 0
+  };
+  const mediaRow = {
+    storage_provider: "r2",
+    object_key: "private-media/route-test/one-pixel.png",
+    mime_type: "image/png",
+    byte_length: PNG_BYTES.byteLength,
+    validation_status: "passed",
+    rights_status: "licensed",
+    evidence_sha256: rightsEvidenceSha256,
+    permitted_platforms_json: JSON.stringify(["facebook"]),
+    permitted_uses_json: JSON.stringify(["social_media"]),
+    revoked_at: null,
+    expires_at: null
+  };
+  const queries = [];
+  const db = {
+    prepare(sql) {
+      queries.push(sql);
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("durable_migrations")) {
+            return { durable_migrations: 4, publishing_enabled: 0, dry_run: 1, emergency_stop: 1 };
+          }
+          if (sql.startsWith("SELECT id,schedule_slot_id,content_id")) return job;
+          if (sql.startsWith("SELECT ar.id FROM approval_receipts ar")) return { id: approvalReceiptId };
+          if (sql.startsWith("SELECT ma.storage_provider")) return mediaRow;
+          throw new Error("Unexpected D1 query in route test: " + sql.slice(0, 160));
+        }
+      };
+    }
+  };
+  const bucketReads = [];
+  const bucket = {
+    async get(key) {
+      bucketReads.push(key);
+      return {
+        size: PNG_BYTES.byteLength,
+        async arrayBuffer() {
+          return PNG_BYTES.buffer.slice(PNG_BYTES.byteOffset, PNG_BYTES.byteOffset + PNG_BYTES.byteLength);
+        }
+      };
+    }
+  };
+  const previousDecoder = globalThis.createImageBitmap;
+  const previousFetch = globalThis.fetch;
+  let providerFetches = 0;
+  globalThis.createImageBitmap = async blob => {
+    assert.equal(blob.type, "image/png");
+    return { width: 1, height: 1, close() {} };
+  };
+  globalThis.fetch = async () => {
+    providerFetches++;
+    throw new Error("Provider network access is forbidden in this test");
+  };
+
+  try {
+    const env = {
+      DB: db,
+      MEDIA_BUCKET: bucket,
+      NF_DURABLE_PUBLISHER_PLAN_ONLY: "true",
+      NF_PUBLISHER_REHEARSAL_TARGET_ID: "nf-phase2-publisher-lifecycle-20261129",
+      NF_PUBLISHER_REHEARSAL_OWNER_ID: ownerId,
+      NF_PUBLISHER_REHEARSAL_OWNER_TOKEN: ownerToken
+    };
+    const request = new Request("https://publisher-rehearsal.example/api/publisher/jobs/" + jobId + "/prepare", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + ownerToken,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ expectedHash: job.payload_sha256 })
+    });
+    const response = await publisherRehearsal.fetch(request, env);
+    const result = await response.json();
+
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.status, "PREPARED_NOT_DISPATCHED");
+    assert.equal(result.adapterId, "meta-facebook-page-feed-worker-v1");
+    assert.equal(result.media.sha256, mediaSha256);
+    assert.equal(result.media.decode.decoded, true);
+    assert.equal(result.planOnly, true);
+    assert.equal(result.dispatchEnabled, false);
+    assert.equal(result.providerMutation, false);
+    assert.deepEqual(bucketReads, [mediaRow.object_key]);
+    assert.equal(providerFetches, 0);
+    assert.ok(queries.some(sql => sql.startsWith("SELECT ar.id FROM approval_receipts ar")));
+    assert.ok(queries.some(sql => sql.startsWith("SELECT ma.storage_provider")));
+
+    const dispatch = await publisherRehearsal.fetch(new Request(
+      "https://publisher-rehearsal.example/api/publisher/jobs/" + jobId + "/dispatch",
+      { method: "POST", headers: { Authorization: "Bearer " + ownerToken, "Content-Type": "application/json" }, body: "{}" }
+    ), env);
+    assert.equal(dispatch.status, 404);
+    assert.equal(providerFetches, 0);
+  } finally {
+    if (previousDecoder === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = previousDecoder;
+    globalThis.fetch = previousFetch;
+  }
 });
