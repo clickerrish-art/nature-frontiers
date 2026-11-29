@@ -1,0 +1,130 @@
+import { createHash, randomUUID } from "node:crypto";
+
+const sha256 = (value) => createHash("sha256").update(value, "utf8").digest("hex");
+
+function safeErrorCode(value) {
+  const code = String(value ?? "INSTAGRAM_PUBLISH_FAILED").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 128);
+  return code || "INSTAGRAM_PUBLISH_FAILED";
+}
+
+/**
+ * Wraps the existing two-phase Instagram container/publish lifecycle in the
+ * shared D1-backed reservation, audit and reconciliation contract.
+ *
+ * The legacy state store remains useful for container progress, but it is not
+ * the publication authority. A durable reservation replay is deliberately
+ * held for owner reconciliation rather than re-entering the provider workflow.
+ */
+export async function executeInstagramDurablePublication({
+  durableApi, contentId, accountId, campaign, gate, runCampaign, now = () => new Date().toISOString()
+}) {
+  if (!durableApi || typeof durableApi.getContent !== "function" ||
+      typeof durableApi.getCircuitBreaker !== "function" ||
+      typeof durableApi.reservePublication !== "function" ||
+      typeof durableApi.recordPublicationAudit !== "function" ||
+      typeof durableApi.reconcilePublication !== "function" ||
+      typeof runCampaign !== "function") {
+    throw new Error("Complete durable Instagram publisher lifecycle is required.");
+  }
+  if (!contentId || !/^\\d+$/.test(String(accountId ?? "")) ||
+      !campaign || !gate?.ok || !/^[a-f0-9]{64}$/i.test(gate.caption_sha256 ?? "") ||
+      !Array.isArray(gate.media_sha256) || gate.media_sha256.length !== 1 ||
+      !/^[a-f0-9]{64}$/i.test(gate.media_sha256[0] ?? "")) {
+    throw new Error("Approved Instagram content, target identity and exact media/caption hashes are required.");
+  }
+
+  const caption = campaign.caption.trim();
+  const contentResponse = await durableApi.getContent(contentId);
+  const item = contentResponse?.item;
+  if (!item || item.id !== contentId || item.status !== "approved" ||
+      item.caption !== caption || item.caption_sha256 !== gate.caption_sha256 ||
+      item.media_sha256 !== gate.media_sha256[0].toLowerCase()) {
+    throw new Error("Durable Instagram content must be approved and match the exact caption and media hashes.");
+  }
+
+  const circuit = await durableApi.getCircuitBreaker();
+  if (circuit?.open === true) throw new Error("Meta circuit breaker is open; manual owner review is required.");
+
+  const fingerprint = sha256(JSON.stringify({
+    contentId, accountId: String(accountId), captionSha256: gate.caption_sha256,
+    mediaSha256: gate.media_sha256[0].toLowerCase()
+  }));
+  const reservation = await durableApi.reservePublication({
+    contentId, platform: "instagram", accountId: String(accountId),
+    idempotencyKey: "instagram-" + contentId + "-" + fingerprint,
+    mediaSha256: gate.media_sha256[0].toLowerCase(),
+    captionSha256: gate.caption_sha256
+  });
+  if (!reservation?.reservation_id || reservation.state !== "reserved" || reservation.idempotent_replay === true) {
+    throw new Error("Existing or unresolved Instagram reservation requires owner reconciliation; no provider request was repeated.");
+  }
+
+  const attemptId = reservation.reservation_id;
+  const correlationId = randomUUID();
+  const auditBase = { reservationId: attemptId, correlationId };
+  const requestHash = sha256(JSON.stringify({
+    platform: "instagram", contentId, accountId: String(accountId),
+    captionSha256: gate.caption_sha256, mediaSha256: gate.media_sha256[0].toLowerCase()
+  }));
+
+  // If this audit write fails, the provider workflow is never entered.
+  await durableApi.recordPublicationAudit({
+    ...auditBase, eventType: "provider.request", requestSha256: requestHash
+  });
+
+  let result;
+  try {
+    result = await runCampaign();
+  } catch (error) {
+    try {
+      await durableApi.recordPublicationAudit({
+        ...auditBase, eventType: "provider.ambiguous", errorCode: "INSTAGRAM_EXECUTION_INTERRUPTED"
+      });
+    } catch {}
+    try {
+      await durableApi.reconcilePublication({
+        attemptId, outcome: "ambiguous", errorCode: "INSTAGRAM_EXECUTION_INTERRUPTED"
+      });
+    } catch {}
+    throw new Error("Instagram publication outcome is ambiguous; the durable reservation is held for owner reconciliation and no retry was attempted.");
+  }
+
+  if (result?.ok === true && typeof result.mediaId === "string" && result.mediaId) {
+    try {
+      await durableApi.recordPublicationAudit({
+        ...auditBase, eventType: "provider.response", httpStatus: 200, providerObjectId: result.mediaId
+      });
+      const reconciled = await durableApi.reconcilePublication({
+        attemptId, outcome: "confirmed", platformPostId: result.mediaId
+      });
+      return { ...result, durableReservationId: attemptId, durableState: reconciled?.state ?? "confirmed" };
+    } catch {
+      try {
+        await durableApi.reconcilePublication({
+          attemptId, outcome: "ambiguous", errorCode: "INSTAGRAM_DURABLE_CONFIRMATION_FAILED"
+        });
+      } catch {}
+      throw new Error("Instagram provider result exists but durable confirmation failed; owner reconciliation is required and no retry was attempted.");
+    }
+  }
+
+  const code = safeErrorCode(result?.code);
+  const ambiguous = /AMBIGUOUS|UNKNOWN|REMOTE_VERIFICATION|UNVERIFIED/i.test(code);
+  try {
+    await durableApi.recordPublicationAudit({
+      ...auditBase, eventType: ambiguous ? "provider.ambiguous" : "provider.response",
+      ...(ambiguous ? { errorCode: code } : { httpStatus: 400, errorCode: code })
+    });
+  } catch {
+    try { await durableApi.reconcilePublication({ attemptId, outcome: "ambiguous", errorCode: "INSTAGRAM_AUDIT_FAILED" }); } catch {}
+    throw new Error("Instagram result could not be durably audited; reservation is held for owner reconciliation.");
+  }
+  try {
+    await durableApi.reconcilePublication({
+      attemptId, outcome: ambiguous ? "ambiguous" : "failed", errorCode: code
+    });
+  } catch {
+    throw new Error("Instagram result could not be durably reconciled; owner intervention is required.");
+  }
+  return { ...result, durableReservationId: attemptId, durableState: ambiguous ? "ambiguous" : "failed", checkedAt: now() };
+}
