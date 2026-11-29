@@ -7,7 +7,9 @@ function equal(a,b){
  let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);
  return mismatch===0;
 }
-const fixtureObjects=new Map(createLocalPublisherMediaFixtures().map(item=>[item.key,item.bytes]));
+const baseFixtures=createLocalPublisherMediaFixtures();
+const fixtureObjects=new Map(baseFixtures.map(item=>[item.key,item.bytes]));
+fixtureObjects.set("private-media/local-publisher-fixtures/mismatched-hash.png",baseFixtures[0].bytes);
 const localMediaBucket={
  async get(key){
   const bytes=fixtureObjects.get(key);if(!bytes)return null;
