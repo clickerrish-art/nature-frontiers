@@ -191,7 +191,7 @@ export async function handleDurablePublisherLifecycle(request,env,session){
    let mediaDelivery=null;
    if(job.platform==="instagram"&&prepared.contentType==="feed_post"){
     let allowedHosts=[];try{allowedHosts=JSON.parse(env.MEDIA_DELIVERY_ALLOWED_HOSTS||"[]")}catch{throw fail("MEDIA_DELIVERY_ALLOWLIST_INVALID","Instagram media delivery hostname allowlist is invalid",503)}
-    mediaDelivery=await createTemporaryInstagramMediaUrl({job,media,origin:new URL(request.url).origin,secret:env.MEDIA_DELIVERY_HMAC_SECRET,allowedHosts});
+    mediaDelivery=await createTemporaryInstagramMediaUrl({job,media,origin:env.NF_PUBLISHER_LOCAL_D1_TESTS==="true"?"https://127.0.0.1":new URL(request.url).origin,secret:env.MEDIA_DELIVERY_HMAC_SECRET,allowedHosts});
    }
    return json({jobId:id,status:prepared.status,adapterId:adapter.adapterId,platform:prepared.platform,contentType:prepared.contentType,
     media:{sha256:prepared.media.sha256,mimeType:prepared.media.mimeType,byteLength:prepared.media.byteLength,inspection:{level:prepared.media.inspection.validationLevel,decoded:prepared.media.inspection.decoded,format:prepared.media.inspection.format,width:prepared.media.inspection.width,height:prepared.media.inspection.height,durationSeconds:prepared.media.inspection.durationSeconds,frameRate:prepared.media.inspection.frameRate},decode:prepared.media.decode},
