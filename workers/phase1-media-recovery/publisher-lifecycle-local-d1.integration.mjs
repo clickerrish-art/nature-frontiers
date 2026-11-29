@@ -45,7 +45,7 @@ const sql=[
   `INSERT INTO approval_receipts(id,content_id,platform,decision,reviewer_id,payload_sha256,rights_evidence_sha256,policy_version,signed_receipt,approved_at,created_at) VALUES(${literal(approvalAmbiguous)},${literal(contentAmbiguous)},'facebook','approved',${literal(OWNER)},${literal(sourceAmbiguous)},${literal(rights)},'test-only','synthetic-ambiguous-receipt',${literal(now)},${literal(now)})`,
  `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slot)},${literal(content)},'facebook',${literal(scheduledAt)},'Africa/Johannesburg','held',${literal(idempotency)},0,3,${literal(now)},${literal(now)})`,
   `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slotSafe)},${literal(contentSafe)},'facebook',${literal(scheduledAtSafe)},'Africa/Johannesburg','held',${literal(idempotencySafe)},0,3,${literal(now)},${literal(now)})`,
-  `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slotAmbiguous)},${literal(contentAmbiguous)},'facebook',${literal(scheduledAtAmbiguous)},'Africa/Johannesburg','held',${literal(idempotencyAmbiguous)},0,1,${literal(now)},${literal(now)})`
+  `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slotAmbiguous)},${literal(contentAmbiguous)},'facebook',${literal(scheduledAtAmbiguous)},'Africa/Johannesburg','held',${literal(idempotencyAmbiguous)},0,3,${literal(now)},${literal(now)})`
 ].join(";\n");
 let worker,stdout="",stderr="";
 async function stopWorker(){
@@ -173,7 +173,10 @@ try{
   const safeMaintenance=await call("/api/publisher/maintenance",{});assert.equal(safeMaintenance.status,200,JSON.stringify(safeMaintenance.data));assert.equal(safeMaintenance.data.recovered,1);assert.equal(safeMaintenance.data.providerMutation,false);
   const safeAfter=await call("/api/publisher/jobs/"+safeJobId,undefined,"GET");assert.equal(safeAfter.data.job.status,"approved");assert.equal(safeAfter.data.job.lease_owner,null);
   assert.ok(safeAfter.data.events.some(x=>x.actor==="system:publisher-lease-reaper"&&x.actor_role==="system"));
+  const maxAttemptsSql="UPDATE publisher_jobs SET attempt_count=max_attempts,transition_seq=transition_seq+1,transition_type='test.attempt_limit',transition_actor="+literal(OWNER)+",transition_actor_role='owner',transition_details_json='{}',updated_at="+literal(new Date().toISOString())+" WHERE id="+literal(safeJobId)+" AND status='approved'";
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",maxAttemptsSql]);
   const releaseClaim=await call("/api/publisher/jobs/"+safeJobId+"/claim",{expectedHash:safeHash,workerId:"release-lease-worker"});assert.equal(releaseClaim.status,200);
+  const maxAttemptRejected=await call("/api/publisher/jobs/"+safeJobId+"/reserve-attempt",{expectedHash:safeHash,leaseToken:releaseClaim.data.leaseToken});assert.equal(maxAttemptRejected.status,409);
   const releaseResult=await call("/api/publisher/jobs/"+safeJobId+"/release",{expectedHash:safeHash,leaseToken:releaseClaim.data.leaseToken});assert.equal(releaseResult.status,200,JSON.stringify(releaseResult.data));
   assert.equal(releaseResult.data.job.status,"approved");assert.equal(releaseResult.data.job.lease_owner,null);
   const staleRelease=await call("/api/publisher/jobs/"+safeJobId+"/release",{expectedHash:safeHash,leaseToken:releaseClaim.data.leaseToken});assert.equal(staleRelease.status,403);
@@ -194,8 +197,8 @@ try{
   const ambiguousAfter=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");assert.equal(ambiguousAfter.data.job.status,"reconciliation_required");
   assert.ok(ambiguousAfter.data.events.some(x=>x.actor==="system:publisher-lease-reaper"&&x.actor_role==="system"));
   const ownerRecovery=await call("/api/publisher/jobs/"+ambiguousJobId+"/recover",{expectedHash:ambiguousHash,confirmNoProviderDispatch:true});assert.equal(ownerRecovery.status,200,JSON.stringify(ownerRecovery.data));assert.equal(ownerRecovery.data.job.status,"retry_wait");assert.equal(ownerRecovery.data.providerMutation,false);
-  const retryClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"max-attempts-worker"});assert.equal(retryClaim.status,200,JSON.stringify(retryClaim.data));
-  const maxAttemptRejected=await call("/api/publisher/jobs/"+ambiguousJobId+"/reserve-attempt",{expectedHash:ambiguousHash,leaseToken:retryClaim.data.leaseToken});assert.equal(maxAttemptRejected.status,409);
+  assert.equal(ownerRecovery.data.job.status,"retry_wait");
+  const retryClaim=await call("/api/publisher/jobs/"+ambiguousJobId+"/claim",{expectedHash:ambiguousHash,workerId:"retry-after-reconciliation"});assert.equal(retryClaim.status,200,JSON.stringify(retryClaim.data));
   const retryRelease=await call("/api/publisher/jobs/"+ambiguousJobId+"/release",{expectedHash:ambiguousHash,leaseToken:retryClaim.data.leaseToken});assert.equal(retryRelease.status,200,JSON.stringify(retryRelease.data));
 const immutableEvent=history.data.events[0];
  assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE publisher_job_events SET details_json='{}' WHERE job_id="+literal(jobId)+" AND sequence_no="+Number(immutableEvent.sequence_no)]),/Wrangler rehearsal command failed/);
