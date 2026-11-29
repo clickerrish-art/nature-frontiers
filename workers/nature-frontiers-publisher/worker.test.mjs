@@ -49,11 +49,20 @@ const missingProviderProgressHealth = await worker.fetch(makeRequest("/health"),
   ...env,
   DB: { prepare: (sql) => ({ all: async () => {
     if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
-    const table = sql.match(/^PRAGMA table_info\\((\\w+)\\)$/)?.[1];
+    const table = sql.match(/^PRAGMA table_info\((\w+)\)$/)?.[1];
     return { results: (schemaColumns[table] || []).filter((name) => !(table === "publication_attempts" && name === "provider_phase")).map((name) => ({ name })) };
   } }) }
 });
 assert.equal(missingProviderProgressHealth.status, 503, "health must fail closed until the Instagram progress migration is present");
+const missingContainerIdHealth = await worker.fetch(makeRequest("/health"), {
+  ...env,
+  DB: { prepare: (sql) => ({ all: async () => {
+    if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
+    const table = sql.match(/^PRAGMA table_info\((\w+)\)$/)?.[1];
+    return { results: (schemaColumns[table] || []).filter((name) => !(table === "publication_attempts" && name === "provider_container_id")).map((name) => ({ name })) };
+  } }) }
+});
+assert.equal(missingContainerIdHealth.status, 503, "health must fail closed without the durable provider container ID column");
 const incompleteHealthBody = await incompleteHealth.json();
 assert.equal(incompleteHealthBody.status, "degraded");
 assert.equal(incompleteHealthBody.database, "schema_incomplete");

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { executeInstagramDurablePublication } from "./instagram-durable-publisher.mjs";
 
 const caption = "Approved Instagram wildlife caption";
@@ -7,14 +8,24 @@ const captionSha = "b".repeat(64);
 const campaign = { id: "ig-campaign-001", caption };
 const gate = { ok: true, caption_sha256: captionSha, media_sha256: [mediaSha] };
 
-function fixture({ replay = false, open = false, auditFails = false, contentOverride, runResult, runThrows = false, providerError } = {}) {
+function fixture({ replay = false, providerPhase, providerContainerId, open = false, auditFails = false, contentOverride, runResult, runThrows = false, providerError } = {}) {
   const calls = [];
+  const contentId = "nf-ig-content-001";
+  const accountId = "17841413164146618";
+  const fingerprint = createHash("sha256").update(JSON.stringify({
+    contentId, accountId, captionSha256: captionSha, mediaSha256: mediaSha
+  })).digest("hex");
+  const idempotencyKey = "instagram-" + contentId + "-" + fingerprint;
   const durableApi = {
     async getContent() {
       calls.push("content");
       return { item: contentOverride ?? {
-        id: "nf-ig-content-001", status: "approved", caption,
-        caption_sha256: captionSha, media_sha256: mediaSha
+        id: contentId, status: replay ? "publishing" : "approved", caption,
+        caption_sha256: captionSha, media_sha256: mediaSha,
+        attempts: replay ? [{
+          idempotency_key: idempotencyKey, platform: "instagram", account_id: accountId,
+          caption_sha256: captionSha, media_sha256: mediaSha, state: "reserved"
+        }] : []
       } };
     },
     async getCircuitBreaker() { calls.push("circuit"); return { open }; },
@@ -22,7 +33,12 @@ function fixture({ replay = false, open = false, auditFails = false, contentOver
       calls.push("reserve");
       assert.equal(args.platform, "instagram");
       assert.equal(args.accountId, "17841413164146618");
-      return { reservation_id: "attempt-ig-001", state: "reserved", provider_phase: replay ? "container_creating" : "reserved", ...(replay ? { idempotent_replay: true } : {}) };
+      return {
+        reservation_id: "attempt-ig-001", state: "reserved",
+        provider_phase: providerPhase ?? (replay ? "container_creating" : "reserved"),
+        ...(providerContainerId ? { provider_container_id: providerContainerId } : {}),
+        ...(replay ? { idempotent_replay: true } : {})
+      };
     },
     async updatePublicationProgress(event) { calls.push("progress:" + event.expectedPhase + "->" + event.phase); return { ok: true }; },
     async recordPublicationAudit(event) {
@@ -41,6 +57,7 @@ function fixture({ replay = false, open = false, auditFails = false, contentOver
     assert.equal(typeof updateProgress, "function");
     calls.push("provider-workflow");
     if (providerError) await onProviderError?.(providerError);
+    if (providerPhase === "container_created") await updateProgress({ expectedPhase: "container_created", phase: "publishing" });
     if (runThrows) throw new Error("provider timeout");
     return runResult ?? { ok: true, status: "published", mediaId: "ig-media-123", permalink: "https://www.instagram.com/p/example/" };
   };
@@ -61,6 +78,25 @@ const input = {
 {
   const f = fixture({ replay: true });
   await assert.rejects(() => executeInstagramDurablePublication({ ...input, ...f }), /owner reconciliation/);
+  assert.equal(f.calls.includes("provider-workflow"), false);
+}
+{
+  const f = fixture({ replay: true, providerPhase: "container_created", providerContainerId: "ig-container-001" });
+  const result = await executeInstagramDurablePublication({ ...input, ...f });
+  assert.equal(result.durableState, "confirmed");
+  assert.ok(f.calls.includes("provider-workflow"));
+  assert.ok(f.calls.includes("progress:container_created->publishing"));
+}
+{
+  const f = fixture({ replay: true, providerPhase: "reserved" });
+  const result = await executeInstagramDurablePublication({ ...input, ...f });
+  assert.equal(result.durableState, "confirmed");
+  assert.ok(f.calls.includes("provider-workflow"));
+}
+{
+  const f = fixture({ replay: true, providerPhase: "publishing" });
+  await assert.rejects(() => executeInstagramDurablePublication({ ...input, ...f }), /owner reconciliation/);
+  assert.ok(f.calls.includes("reconcile:ambiguous"));
   assert.equal(f.calls.includes("provider-workflow"), false);
 }
 {
@@ -101,6 +137,12 @@ const input = {
   const result = await executeInstagramDurablePublication({ ...input, ...f });
   assert.equal(result.durableState, "failed");
   assert.ok(f.calls.includes("reconcile:failed"));
+}
+{
+  const f = fixture({ runResult: { ok: false, code: "CONTAINER_NOT_READY", retryable: true } });
+  const result = await executeInstagramDurablePublication({ ...input, ...f });
+  assert.equal(result.durableState, "reserved");
+  assert.ok(!f.calls.some(call => call.startsWith("reconcile:")));
 }
 {
   const f = fixture();
