@@ -205,7 +205,7 @@ const revokedApprovalAt=new Date().toISOString();
  const revokeApprovalSql="UPDATE approval_receipts SET revoked_at="+literal(revokedApprovalAt)+" WHERE id="+literal(approvalAmbiguous);
  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",revokeApprovalSql]);
  const revokedPrepare=await call("/api/publisher/jobs/"+ambiguousJobId+"/prepare",{expectedHash:ambiguousHash},"POST",token,null,{"X-Local-Test-Mock-R2":"empty"});assert.equal(revokedPrepare.status,409,JSON.stringify(revokedPrepare.data));
- const revokedCreate=await call("/api/publisher/jobs",{scheduleSlot:slotAmbiguous});assert.equal(revokedCreate.status,409);
+ const revokedCreate=await call("/api/publisher/jobs",{scheduleSlotId:slotAmbiguous});assert.equal(revokedCreate.status,409);
  assert.throws(()=>runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE approval_receipts SET revoked_at="+literal(new Date(Date.now()+1000).toISOString())+" WHERE id="+literal(approvalAmbiguous)]),/Wrangler rehearsal command failed/);
  const revokedRightsAt=new Date().toISOString();
  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","UPDATE media_rights_evidence SET revoked_at="+literal(revokedRightsAt)+" WHERE id="+literal(rightsId)]);
