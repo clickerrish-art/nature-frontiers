@@ -83,13 +83,4 @@ export default {
   if(path.startsWith("/api/publisher/"))return publisherRehearsal.fetch(request,env);
   return json({error:"Not found"},404);
  },
- async scheduled(controller,env){
-  try{
-   const result=await runPhase1Recovery(env,"scheduled");
-   const summary=await result.json();
-   console.log(JSON.stringify({event:"phase1_recovery_scheduled_execution",status:result.status,runId:summary.runId||null,responseStatus:summary.response?.status??null,readBackVerified:summary.persistence?.readBackVerified??false}));
-  }catch(error){
-   console.error(JSON.stringify({event:"phase1_recovery_scheduled_failed",code:error?.code||"RUNNER_FAILED",message:String(error)}));
-  }
- }
 };
