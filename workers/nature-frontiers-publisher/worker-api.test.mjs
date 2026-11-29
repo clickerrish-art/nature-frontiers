@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { webcrypto, randomUUID } from "node:crypto";
+import { webcrypto, randomUUID, createHash } from "node:crypto";
 import worker from "./worker.js";
 
 const database = new DatabaseSync(":memory:");
@@ -10,6 +10,7 @@ database.exec(readFileSync(new URL("./migrations/0001_initial_schema.sql", impor
 database.exec(readFileSync(new URL("./migrations/0002_meta_webhook_events.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0003_media_evidence.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0004_review_evidence.sql", import.meta.url), "utf8"));
+database.exec(readFileSync(new URL("./migrations/0005_exact_caption_publication_binding.sql", import.meta.url), "utf8"));
 
 function d1Adapter(db) {
   function statement(sql, params = []) {
@@ -116,12 +117,25 @@ const duplicateIdentityConfig = await worker.fetch(request("/api/content", "GET"
 assert.equal(duplicateIdentityConfig.status, 503);
 
 const mediaHash = "a".repeat(64);
+const caption = "A careful wildlife fact. Footage: Creator via Pexels.";
+const captionHash = createHash("sha256").update(caption).digest("hex");
 const created = await call("/api/content", "POST", {
-  id: "crocodile-reel-001", content_type: "reel", caption: "A careful wildlife fact. Footage: Creator via Pexels.",
+  id: "crocodile-reel-001", content_type: "reel", caption,
   media_url: "https://cdn.example.org/crocodile.mp4", media_sha256: mediaHash
 });
 assert.equal(created.status, 201);
 assert.equal((await created.json()).status, "draft");
+const duplicateCreate = await call("/api/content", "POST", {
+  id: "crocodile-reel-001", content_type: "reel", caption,
+  media_url: "https://cdn.example.org/crocodile.mp4", media_sha256: mediaHash
+});
+assert.equal(duplicateCreate.status, 200);
+assert.equal((await duplicateCreate.json()).idempotent_replay, true);
+const changedCreate = await call("/api/content", "POST", {
+  id: "crocodile-reel-001", content_type: "reel", caption: caption + " changed",
+  media_url: "https://cdn.example.org/crocodile.mp4", media_sha256: mediaHash
+});
+assert.equal(changedCreate.status, 409);
 
 const unsafeUrl = await call("/api/content", "POST", {
   id: "bad-content-001", content_type: "reel", caption: "Unsafe URL",
@@ -173,7 +187,7 @@ const reviewMissing = await call("/api/content/crocodile-reel-001/submit-review"
 assert.equal(reviewMissing.status, 409);
 
 const reviewBody = {
-  content_sha256: mediaHash, reviewer: "editorial-reviewer", reviewed_at: "2026-11-21T05:10:00.000Z",
+  content_sha256: mediaHash, caption_sha256: captionHash, reviewer: "forged-body-reviewer", reviewed_at: "2026-11-21T05:10:00.000Z",
   human_review_confirmed: true, content_accuracy_confirmed: true, wildlife_welfare_confirmed: true,
   non_graphic_review_passed: true, media_integrity_review_passed: true, media_technical_review_passed: true,
   watermark_scan_passed: true, media_accessibility_confirmed: true,
@@ -192,12 +206,16 @@ assert.notEqual(database.prepare("SELECT reviewed_at FROM review_evidence WHERE 
 const submitted = await call("/api/content/crocodile-reel-001/submit-review", "POST", {});
 assert.equal(submitted.status, 200);
 const hashMismatch = await call("/api/content/crocodile-reel-001/approval", "POST", {
-  decision: "approved", reviewer: "forged-body-owner", content_sha256: "f".repeat(64)
+  decision: "approved", reviewer: "forged-body-owner", content_sha256: "f".repeat(64), caption_sha256: captionHash
 }, "reviewer");
 assert.equal(hashMismatch.status, 400);
 
+const captionMismatch = await call("/api/content/crocodile-reel-001/approval", "POST", {
+  decision: "approved", reviewer: "forged-body-owner", content_sha256: mediaHash, caption_sha256: "f".repeat(64)
+}, "reviewer");
+assert.equal(captionMismatch.status, 400);
 const approved = await call("/api/content/crocodile-reel-001/approval", "POST", {
-  decision: "approved", reviewer: "forged-body-owner", content_sha256: mediaHash
+  decision: "approved", reviewer: "forged-body-owner", content_sha256: mediaHash, caption_sha256: captionHash
 }, "reviewer");
 assert.equal(database.prepare("SELECT reviewer FROM approvals WHERE content_id = ?").get("crocodile-reel-001").reviewer, "nf-independent-reviewer");
 assert.equal(approved.status, 200);
@@ -221,7 +239,7 @@ assert.equal(wrongAccount.status, 409);
 
 const reservationBody = {
   content_id: "crocodile-reel-001", platform: "facebook", account_id: "1431329126735709",
-  idempotency_key: "reservation-crocodile-001", media_sha256: mediaHash
+  idempotency_key: "reservation-crocodile-001", media_sha256: mediaHash, caption_sha256: captionHash
 };
 const reservation = await call("/api/publication-reservations", "POST", reservationBody, "publisher");
 assert.equal(reservation.status, 201);
@@ -231,6 +249,10 @@ assert.equal(reservationJson.state, "reserved");
 const idempotentReplay = await call("/api/publication-reservations", "POST", reservationBody, "publisher");
 assert.equal(idempotentReplay.status, 200);
 assert.equal((await idempotentReplay.json()).reservation_id, reservationJson.reservation_id);
+const changedIdempotencyPayload = await call("/api/publication-reservations", "POST", {
+  ...reservationBody, caption_sha256: "f".repeat(64)
+}, "publisher");
+assert.equal(changedIdempotencyPayload.status, 409);
 
 const duplicateAttempt = await call("/api/publication-reservations", "POST", {
   ...reservationBody, idempotency_key: "reservation-crocodile-002"
@@ -265,8 +287,10 @@ const conflictingConfirmation = await call("/api/publication-attempts/" + reserv
 }, "owner");
 assert.equal(conflictingConfirmation.status, 409);
 
+const expiredCaption = "Expired licence test.";
+const expiredCaptionHash = createHash("sha256").update(expiredCaption).digest("hex");
 const expiredContent = await call("/api/content", "POST", {
-  id: "expired-rights-001", content_type: "feed_post", caption: "Expired licence test.",
+  id: "expired-rights-001", content_type: "feed_post", caption: expiredCaption,
   media_url: "https://cdn.example.org/expired.jpg", media_sha256: "b".repeat(64)
 });
 assert.equal(expiredContent.status, 201);
