@@ -26,9 +26,6 @@ export default {
    const persisted=await env.DB.prepare("SELECT COUNT(*) count FROM publisher_job_events WHERE job_id=? AND event_type='local.batch.rollback.probe' AND sequence_no=?").bind(job.id,sequence).first();
    return json({batchRejected:rejected,rolledBack:rejected&&Number(persisted.count)===0,probeRows:Number(persisted.count),error:errorCode,providerMutation:false});
   }
-  if(env.NF_PUBLISHER_LOCAL_D1_TESTS==="true"&&request.headers.get("X-Local-Test-Mock-R2")==="empty"){
-   return rehearsal.fetch(request,{...env,MEDIA_BUCKET:{async get(){return null;}}});
-  }
   return rehearsal.fetch(request,env);
  }
 };
