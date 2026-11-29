@@ -141,9 +141,11 @@ The media handoff regression suite now exercises the Worker-native preparation b
 - A current approved job reads the exact private object key and rechecks the exact approval receipt, source payload hash, media hash, rights-evidence hash, destination scope and expiry before object retrieval.
 - The retrieved bytes are SHA-256 verified before decoding. Full image decode is represented by the injected test decoder, then the Worker adapter returns `PREPARED_NOT_DISPATCHED`.
 - The adapter's dispatch function is asserted to reject with `PROVIDER_DISPATCH_DISABLED` / HTTP 403.
+- The actual `/api/publisher/jobs/:id/prepare` route is exercised through the rehearsal Worker entrypoint with fake D1 and an in-memory R2 binding; it returns `PREPARED_NOT_DISPATCHED`, and the nonexistent `/dispatch` route returns 404.
+- The route test replaces network fetch with a hard failure and confirms that no provider network call occurs.
 - Corrupted object bytes are rejected before the decoder runs.
 - A rights record that excludes the selected platform and an expired rights record are both rejected before any R2 read.
 
-**Exact-head offline CI: PASS** — workflow [46287129130](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46287129130), tested PR merge checkout `5681ff0f41910e186a977c8e5d7083a5ae39692c` containing PR head commit `e33728e49974128b0f88cdcb5487edcaaeef0efc`. The dedicated job reported 5 tests, 5 passed, 0 failed, 0 skipped.
+**Exact-head offline CI: PASS** — workflow [46287412605](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46287412605), tested PR merge checkout `c99cf61e705fe2c04d94f16fab7639057a5ee661` containing PR head commit `41c4d17fe0ba1293457adbe17c3353c5b24448f4`. The dedicated job reported 6 tests, 6 passed, 0 failed, 0 skipped.
 
 This is deterministic module-level evidence using an in-memory R2 double. It does **not** establish a real Cloudflare R2 binding, deployed Worker runtime decoding, public media delivery, or provider publishing. No Cloudflare R2, D1, Worker deployment, Meta API or provider mutation was used.
