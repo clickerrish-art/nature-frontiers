@@ -77,7 +77,7 @@ try{
  const fixtureDir=new URL("./test-fixtures/durable-publisher-migrations/",import.meta.url);
  const manifest=JSON.parse(await readFile(new URL("fixture-manifest.json",fixtureDir),"utf8"));
  assert.equal(manifest.migrations.length,19,"exactly 19 source migrations are required");
- const sqlFiles=(await readdir(fixtureDir)).filter(name=>/^\\d{4}_.+\\.sql$/.test(name)).sort();
+ const sqlFiles=(await readdir(fixtureDir)).filter(name=>/^\d{4}_.+\.sql$/.test(name)).sort();
  assert.deepEqual(sqlFiles,manifest.migrations.map(item=>item.file).sort(),"local migration fixture file set differs from the pinned manifest");
  for(const item of manifest.migrations){
   const bytes=await readFile(new URL(item.file,fixtureDir));
@@ -85,14 +85,14 @@ try{
  }
  const localConfig=await readFile(new URL("./wrangler.local-d1.toml",import.meta.url),"utf8");
  assert.match(localConfig,/database_id = "00000000-0000-0000-0000-000000000001"/);
- assert.doesNotMatch(localConfig,/account_id|r2_buckets|\\[triggers\\]/i,"local config must have no account, R2 or cron binding");
- assert.match(localConfig,/migrations_dir = "test-fixtures\\/durable-publisher-migrations"/);
+ assert.doesNotMatch(localConfig,/account_id|r2_buckets|\[triggers\]/i,"local config must have no account, R2 or cron binding");
+ assert.match(localConfig,/migrations_dir = "test-fixtures\/durable-publisher-migrations"/);
  runWrangler(["d1","migrations","apply",DB,"--local","--config",CONFIG]);
  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",sql]);
  await writeFile(".dev.vars",[
   "NF_PUBLISHER_REHEARSAL_OWNER_TOKEN="+token,
   ""
- ].join("\\n"),{mode:0o600});
+ ].join("\n"),{mode:0o600});
  const health=await startWorker();
  assert.equal(health.status,"ready");assert.equal(health.database,"connected");
  assert.equal(health.migrations,19);
