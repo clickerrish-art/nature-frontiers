@@ -12,6 +12,7 @@ const BASE="http://127.0.0.1:8799";
 const OWNER="nf-phase2-rehearsal-owner";
 const token=randomBytes(32).toString("hex");
 const hash=value=>createHash("sha256").update(value).digest("hex");
+const quote=String.fromCharCode(39);const literal=value=>quote+String(value).replaceAll(quote,quote+quote)+quote;
 
 const formatCases=createLocalPublisherMediaFixtures().map(fixture=>({
  ...fixture,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),
