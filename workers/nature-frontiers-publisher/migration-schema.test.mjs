@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-const migrationDir = new URL("../workers/nature-frontiers-publisher/migrations/", import.meta.url);
+const migrationDir = new URL("./migrations/", import.meta.url);
 const migrationFiles = [
   "0001_initial_schema.sql",
   "0002_meta_webhook_events.sql",
