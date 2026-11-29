@@ -71,10 +71,13 @@ export async function loadApprovedPublisherMedia({ db, bucket, job, maxBytes, me
     "SELECT ma.storage_provider,ma.object_key,ma.mime_type,ma.byte_length,ma.validation_status," +
     "mre.rights_status,mre.evidence_sha256,mre.permitted_platforms_json,mre.permitted_uses_json,mre.revoked_at,mre.expires_at " +
     "FROM media_assets ma JOIN media_rights_evidence mre ON mre.media_sha256=ma.media_sha256 " +
+    "JOIN approval_receipts ar ON ar.id=? AND ar.content_id=? AND ar.platform=? AND ar.decision='approved' " +
+    "AND ar.payload_sha256=? AND ar.rights_evidence_sha256=mre.evidence_sha256 AND ar.revoked_at IS NULL " +
+    "AND (ar.expires_at IS NULL OR ar.expires_at>CURRENT_TIMESTAMP) " +
     "WHERE ma.media_sha256=? AND mre.evidence_sha256=? AND ma.validation_status='passed' " +
     "AND mre.rights_status IN ('owned','licensed','public_domain') AND mre.revoked_at IS NULL " +
     "AND (mre.expires_at IS NULL OR mre.expires_at>CURRENT_TIMESTAMP) LIMIT 1"
-  ).bind(expectedHash, rightsHash).first();
+  ).bind(job.approval_receipt_id, job.content_id, job.platform, job.source_payload_sha256, expectedHash, rightsHash).first();
 
   const expired = row?.expires_at != null && (!Number.isFinite(Date.parse(row.expires_at)) || Date.parse(row.expires_at) <= Date.now());
   if (!row || row.validation_status !== "passed" || !["owned", "licensed", "public_domain"].includes(row.rights_status) ||
