@@ -287,12 +287,16 @@ assert.equal(duplicateAttempt.status, 409);
 
 const ambiguous = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/reconcile", "POST", {
   outcome: "ambiguous", error_code: "REMOTE_TIMEOUT"
-}, "owner");
+}, "publisher");
 assert.equal(ambiguous.status, 200);
 const held = await call("/api/content/crocodile-reel-001", "GET");
 const heldJson = await held.json();
 assert.equal(heldJson.item.status, "held");
 assert.equal(heldJson.attempts[0].state, "ambiguous");
+const publisherCannotResolveAmbiguous = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/reconcile", "POST", {
+  outcome: "confirmed", platform_post_id: "meta-media-123"
+}, "publisher");
+assert.equal(publisherCannotResolveAmbiguous.status, 403);
 
 const confirmed = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/reconcile", "POST", {
   outcome: "confirmed", platform_post_id: "meta-media-123"
@@ -371,7 +375,12 @@ assert.equal(igStateJson.targets[0].account_id, "17841413164146618");
 assert.equal(igStateJson.attempts[0].platform, "instagram");
 const igAmbiguous = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/reconcile", "POST", {
   outcome: "ambiguous", error_code: "INSTAGRAM_REMOTE_TIMEOUT"
-}, "owner");
+}, "publisher");
+assert.equal(igAmbiguous.status, 200);
+const igPublisherCannotRecover = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/reconcile", "POST", {
+  outcome: "confirmed", platform_post_id: "instagram-media-123"
+}, "publisher");
+assert.equal(igPublisherCannotRecover.status, 403);
 assert.equal(igAmbiguous.status, 200);
 const igHeld = await call("/api/content/ig-crocodile-reel-001", "GET");
 assert.equal((await igHeld.json()).item.status, "held");
