@@ -62,7 +62,7 @@ assert.notEqual(corruptDecode.status,0,"FFmpeg must reject a corrupt media conta
 realMediaDecode.push({key:"corrupt-container-negative",fullDecode:"REJECTED_AS_EXPECTED",decoder:ffmpegVersion});
 const formatCases=createLocalPublisherMediaFixtures().map(fixture=>({
  ...fixture,bytes:realMediaByKey.get(fixture.key).bytes,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),
- mediaSha256:hash(fixture.bytes),rightsSha256:hash("rights:"+fixture.key+":"+randomUUID()),sourceSha256:hash("source:"+fixture.key+":"+randomUUID()),
+ mediaSha256:hash(realMediaByKey.get(fixture.key).bytes),rightsSha256:hash("rights:"+fixture.key+":"+randomUUID()),sourceSha256:hash("source:"+fixture.key+":"+randomUUID()),
  scheduledAt:new Date(Date.now()+8*24*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-format:"+randomUUID()
 }));
 
