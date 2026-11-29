@@ -6,6 +6,7 @@ on:
       - codex/nf-durable-publisher-api
     paths:
       - "workers/nature-frontiers-publisher/**"
+      - "workers/phase1-media-recovery/**"
       - "workers/nf-adapter-worker-rehearsal/**"
       - "scripts/**"
       - "package.json"
@@ -44,6 +45,10 @@ jobs:
         run: node --check scripts/migrations/planner.mjs && node --check scripts/migrations/plan.mjs && node --check scripts/migrations/d1-lock-adapter.mjs && node --check scripts/migrations/d1-run-store.mjs && node --check scripts/migrations/migration-runner.mjs
       - name: Check Worker syntax
         run: node --check workers/nature-frontiers-publisher/worker.js && node --check workers/nf-adapter-worker-rehearsal/worker.js && node --check workers/nf-adapter-worker-rehearsal/operator-interface.mjs
+      - name: Check isolated Phase 1 media recovery Worker syntax
+        run: for file in workers/phase1-media-recovery/*.js; do node --check "$file"; done
+      - name: Test header-authenticated Phase 1 media recovery runner (in-memory only)
+        run: npm run test:phase1-recovery
       - name: Test health, media and signed Meta webhook routes
         run: node workers/nature-frontiers-publisher/worker.test.mjs
       - name: Test SQLite-backed content, rights, approvals and durable reservation API
