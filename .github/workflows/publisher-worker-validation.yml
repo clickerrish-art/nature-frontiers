@@ -47,9 +47,9 @@ jobs:
       - name: Check migration planner syntax
         run: node --check scripts/migrations/planner.mjs && node --check scripts/migrations/plan.mjs && node --check scripts/migrations/d1-lock-adapter.mjs && node --check scripts/migrations/d1-run-store.mjs && node --check scripts/migrations/migration-runner.mjs
       - name: Check Worker and durable publisher client syntax
-        run: node --check workers/nature-frontiers-publisher/worker.js && node --check workers/nf-adapter-worker-rehearsal/worker.js && node --check workers/nf-adapter-worker-rehearsal/operator-interface.mjs && node --check scripts/durable-publisher-api.mjs && node --check scripts/test-durable-publisher-api.mjs
-      - name: Test signed durable publisher API client (mocked; no Worker or Meta calls)
-        run: npm run test:durable-publisher-api && npm run test:facebook-durable-publisher
+        run: node --check workers/nature-frontiers-publisher/worker.js && node --check workers/nf-adapter-worker-rehearsal/worker.js && node --check workers/nf-adapter-worker-rehearsal/operator-interface.mjs && node --check scripts/durable-publisher-api.mjs && node --check scripts/test-durable-publisher-api.mjs && node --check scripts/instagram-durable-publisher.mjs && node --check scripts/test-instagram-durable-publisher.mjs
+      - name: Test signed durable publisher API client and Facebook/Instagram durable adapters (mocked; no Worker or Meta calls)
+        run: npm run test:durable-publisher-api && npm run test:facebook-durable-publisher && npm run test:instagram-durable-publisher
       - name: Check isolated Phase 1 media recovery Worker syntax
         run: for file in workers/phase1-media-recovery/*.js workers/phase1-media-worker/*.js; do node --check "$file"; done
       - name: Test header-authenticated Phase 1 media recovery runner (in-memory only)
