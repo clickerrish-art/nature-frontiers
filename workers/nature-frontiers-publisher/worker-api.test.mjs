@@ -485,14 +485,6 @@ const expiredRights = await call("/api/content/expired-rights-001/rights", "PUT"
 }, "reviewer");
 assert.equal(expiredRights.status, 400);
 
-const expiredRights = await call("/api/content/expired-rights-001/rights", "PUT", {
-  media_sha256: "b".repeat(64), rights_status: "licensed", rights_holder: "Creator",
-  source_url: "https://www.pexels.com/video/example/", license_reference: "Pexels License",
-  verified_by: "forged-body-reviewer", verified_at: "2020-01-01T00:00:00.000Z",
-  expires_at: "2020-01-02T00:00:00.000Z"
-}, "reviewer");
-assert.equal(expiredRights.status, 400);
-
 // Content edits are creator-only, hash-bound and invalidate prior review/approval.
 const editOriginalMediaHash = "9".repeat(64);
 const editOriginalCaption = "Original editable caption. Footage: Creator via Pexels.";
