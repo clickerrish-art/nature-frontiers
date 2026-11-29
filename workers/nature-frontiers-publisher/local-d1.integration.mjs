@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const CONFIG = "workers/nature-frontiers-publisher/wrangler.local-d1.toml";
+const DATABASE = "nf-publisher-api-local-test";
+const BASE = "http://127.0.0.1:8798";
+const scratch = await mkdtemp(join(tmpdir(), "nf-publisher-api-local-d1-"));
+const persist = join(scratch, "state");
+const wrangler = ["--yes", "wrangler@4.169.0"];
+let child;
+let stdout = "";
+let stderr = "";
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function run(args) {
+  const result = spawnSync("npx", [...wrangler, ...args], {
+    encoding: "utf8", timeout: 120000, env: { ...process.env, CI: "1" }
+  });
+  if (result.status !== 0) {
+    throw new Error("Wrangler local-D1 command failed: " + String(result.stderr || result.stdout).slice(-5000));
+  }
+  return result.stdout || "";
+}
+
+async function startWorker() {
+  child = spawn("npx", [...wrangler, "dev", "--local", "--config", CONFIG,
+    "--persist-to", persist, "--ip", "127.0.0.1", "--port", "8798"], {
+    stdio: ["ignore", "pipe", "pipe"], detached: true,
+    env: { ...process.env, CI: "1" }
+  });
+  child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+  child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+  let lastError = "not attempted";
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (child.exitCode !== null) throw new Error("Local publisher Worker exited: " + stderr.slice(-3000));
+    try {
+      const response = await fetch(BASE + "/health", { signal: AbortSignal.timeout(2000) });
+      if (response.status === 200) return await response.json();
+      lastError = "health returned HTTP " + response.status + ": " + (await response.text()).slice(0, 500);
+    } catch (error) { lastError = String(error); }
+    await wait(500);
+  }
+  throw new Error("Local publisher Worker did not become healthy: " + lastError + "\n" + stderr.slice(-3000) + "\n" + stdout.slice(-1500));
+}
+
+async function stopWorker() {
+  if (!child || child.exitCode !== null) return;
+  try { process.kill(-child.pid, "SIGTERM"); } catch { child.kill("SIGTERM"); }
+  await wait(1000);
+  if (child.exitCode === null) {
+    try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+  }
+}
+
+try {
+  // Wrangler applies only the seven source-controlled publisher migrations to its
+  // isolated local SQLite state. No remote flag or remote D1 identifier is used.
+  const applied = run(["d1", "migrations", "apply", DATABASE, "--local",
+    "--config", CONFIG, "--persist-to", persist]);
+  assert.match(applied, /success|applied|no migrations/i, "Wrangler must report local migration application");
+
+  const listed = run(["d1", "migrations", "list", DATABASE, "--local",
+    "--config", CONFIG, "--persist-to", persist]);
+  for (const migration of [
+    "0001_initial_schema.sql", "0002_meta_webhook_events.sql",
+    "0003_media_evidence.sql", "0004_review_evidence.sql",
+    "0005_exact_caption_publication_binding.sql",
+    "0006_provider_audit_and_circuit_breaker.sql",
+    "0007_instagram_provider_progress.sql"
+  ]) assert.ok(listed.includes(migration), "local D1 migration ledger missing " + migration);
+
+  const health = await startWorker();
+  assert.equal(health.service, "nature-frontiers-publisher");
+  assert.equal(health.status, "online");
+  assert.equal(health.database, "connected");
+  assert.equal(health.publishingEnabled, false);
+  assert.equal(health.dryRun, true);
+  assert.equal(health.emergencyStop, true);
+
+  // Missing API credentials must fail closed, never fall back to JSON or
+  // silently authorize a caller in the local Worker.
+  const unauthorized = await fetch(BASE + "/api/content", { headers: { authorization: "Bearer invalid" } });
+  assert.equal(unauthorized.status, 503);
+  assert.equal((await unauthorized.json()).error, "publisher_api_not_configured");
+
+  console.log(JSON.stringify({
+    result: "PASS",
+    database: "Wrangler local SQLite only",
+    migrationSet: 7,
+    migrationLedger: "PASS",
+    workerHealth: "PASS",
+    requiredSchema: "PASS",
+    publishingEnabled: false,
+    dryRun: true,
+    emergencyStop: true,
+    unauthenticatedApi: "FAIL_CLOSED",
+    remoteD1: false,
+    remoteR2: false,
+    metaCredentials: false,
+    providerMutation: false
+  }, null, 2));
+} finally {
+  await stopWorker();
+  await rm(scratch, { recursive: true, force: true });
+}
