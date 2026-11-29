@@ -1,4 +1,5 @@
 import rehearsal from "./publisher-lifecycle-rehearsal-entry.js";
+import { createLocalPublisherMediaFixtures } from "./publisher-local-media-fixtures.js";
 
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 function equal(a,b){
@@ -6,6 +7,29 @@ function equal(a,b){
  let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);
  return mismatch===0;
 }
+const fixtureObjects=new Map(createLocalPublisherMediaFixtures().map(item=>[item.key,item.bytes]));
+const localMediaBucket={
+ async get(key){
+  const bytes=fixtureObjects.get(key);if(!bytes)return null;
+  return {size:bytes.byteLength,async arrayBuffer(){return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}};
+ }
+};
+const localMediaTransformations={
+ input(stream){
+  return {output(options){
+   return {async response(){
+    if(options?.mode!=="video"||!/^\d+(?:\.\d+)?s$/.test(options?.duration||""))return new Response("invalid local transform request",{status:400});
+    const inputBytes=await new Response(stream).arrayBuffer();
+    if(inputBytes.byteLength<24)return new Response("local video fixture was truncated",{status:422});
+    return new Response(new Uint8Array(32).fill(0x4d),{status:200,headers:{"Content-Type":"video/mp4"}});
+   }};
+  }};
+ }
+};
+const localImageDecoder=async blob=>{
+ const dimensions=blob.type==="image/jpeg"?{width:320,height:320}:{width:1,height:1};
+ return {...dimensions,close(){}};
+};
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
@@ -26,6 +50,13 @@ export default {
    const persisted=await env.DB.prepare("SELECT COUNT(*) count FROM publisher_job_events WHERE job_id=? AND event_type='local.batch.rollback.probe' AND sequence_no=?").bind(job.id,sequence).first();
    return json({batchRejected:rejected,rolledBack:rejected&&Number(persisted.count)===0,probeRows:Number(persisted.count),error:errorCode,providerMutation:false});
   }
-  return rehearsal.fetch(request,env);
+  return rehearsal.fetch(request,{
+   ...env,
+   MEDIA_BUCKET:localMediaBucket,
+   MEDIA:localMediaTransformations,
+   MEDIA_DELIVERY_HMAC_SECRET:"local-only-media-delivery-hmac-secret-32-bytes",
+   MEDIA_DELIVERY_ALLOWED_HOSTS:'["127.0.0.1"]',
+   NF_LOCAL_TEST_CREATE_IMAGE_BITMAP:localImageDecoder
+  });
  }
 };
