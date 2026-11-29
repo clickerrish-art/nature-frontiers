@@ -1,7 +1,7 @@
 # Durable publisher schema reconciliation and local D1 test gate
 
 **Updated:** 2026-11-29  
-**Status:** <strong>Migration source recovered; local D1 harness implemented; execution pending CI.</strong>  
+**Status:** <strong>Migration source recovered; local D1 harness executed successfully in GitHub Actions.</strong>  
 **Safety:** source recovery and code-only changes. No staging/production D1, R2, Worker deployment, Meta API, or provider mutation was performed.
 
 ## 1. Active implementation branch
@@ -110,7 +110,7 @@ The local test sequence covers:
 
 The CI workflow now invokes this script on PR #30 changes. It pins Wrangler `4.169.0` and uses `--local` for D1 migration apply, D1 execute and Worker dev. The test harness does not use the private source branch's `wrangler.toml` (which binds staging) or its remote phase-2 smoke config.
 
-**Execution status:** NOT_TESTED until the new GitHub Actions run for the harness reports its result. Do not infer success from the source PR's historical disposable-D1 acceptance record.
+**Execution status:** PASS on exact PR head `6d923d210d7b70ffe27d0d38de96ce6680bbc2ff`. GitHub Actions PR run [46282465810](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46282465810) and push run [46282461134](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46282461134) both succeeded. The `worker-and-platform-safety` job ran the test on GitHub-hosted Ubuntu 24.04 / Node 24 with Wrangler 4.169.0. The integration script output reported: 19 migrations, all manifest SHA-256 checks PASS, local D1 health PASS, one concurrent-claim winner and one conflict, actual D1 batch rollback PASS, attempt reservation/interruption/reconciliation PASS, lease-expiry and ambiguous-attempt recovery PASS, Worker restart persistence PASS, and `providerMutation=false`. No Cloudflare credentials were exposed to the job. This is local emulator evidence only; do not infer parity with remote Cloudflare D1 or historical staging/production state.
 
 ## 5. Current gate
 
@@ -118,12 +118,12 @@ The CI workflow now invokes this script on PR #30 changes. It pins Wrangler `4.1
 |---|---|
 | Exact 0016–0019 source files and Git provenance | <strong>RECOVERED</strong> |
 | Full 0001–0019 clean-bootstrap source chain | <strong>RECOVERED</strong> |
-| Source manifest SHA-256 values copied | RECORDED; CI verification pending |
+| Source manifest SHA-256 values copied | <strong>PASS</strong> — all 19 hashes verified in CI |
 | Source-head pointer discrepancy | IDENTIFIED and documented |
 | Historical staging/production applied migration history | BLOCKED / NOT RECOVERABLE from available ledgers |
 | Local-only D1 config and Worker test entrypoint | IMPLEMENTED |
 | Local D1 integration script | IMPLEMENTED |
-| Actual local D1 migration apply and lifecycle execution | NOT_TESTED pending CI |
+| Actual local D1 migration apply and lifecycle execution | <strong>PASS</strong> — GitHub Actions runs 46282465810 / 46282461134 |
 | Real remote D1 parity | NOT_TESTED; not part of this gate |
 | Staging/production changes | NONE; NOT AUTHORIZED |
 
