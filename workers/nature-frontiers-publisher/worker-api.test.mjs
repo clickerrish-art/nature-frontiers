@@ -192,12 +192,12 @@ const reservationBody = {
   content_id: "crocodile-reel-001", platform: "facebook", account_id: "1431329126735709",
   idempotency_key: "reservation-crocodile-001", media_sha256: mediaHash
 };
-const reservation = await call("/api/publication-reservations", "POST", reservationBody);
+const reservation = await call("/api/publication-reservations", "POST", reservationBody, "publisher");
 assert.equal(reservation.status, 201);
 const reservationJson = await reservation.json();
 assert.equal(reservationJson.state, "reserved");
 
-const idempotentReplay = await call("/api/publication-reservations", "POST", reservationBody);
+const idempotentReplay = await call("/api/publication-reservations", "POST", reservationBody, "publisher");
 assert.equal(idempotentReplay.status, 200);
 assert.equal((await idempotentReplay.json()).reservation_id, reservationJson.reservation_id);
 
