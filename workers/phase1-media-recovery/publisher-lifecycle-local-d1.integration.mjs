@@ -16,8 +16,8 @@ function runWrangler(args){
  return result.stdout;
 }
 async function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
-async function call(path,body,method="POST",bearer=token){
- const headers={};if(bearer)headers.Authorization="Bearer "+bearer;
+async function call(path,body,method="POST",bearer=token,principal=null){
+ const headers={};if(bearer)headers.Authorization="Bearer "+bearer;if(principal)headers["X-Local-Test-Principal"]=principal;
  if(body!==undefined)headers["Content-Type"]="application/json";
  const response=await fetch(BASE+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
  let data=null;try{data=await response.json()}catch{}
@@ -45,7 +45,7 @@ const sql=[
   `INSERT INTO approval_receipts(id,content_id,platform,decision,reviewer_id,payload_sha256,rights_evidence_sha256,policy_version,signed_receipt,approved_at,created_at) VALUES(${literal(approvalAmbiguous)},${literal(contentAmbiguous)},'facebook','approved',${literal(OWNER)},${literal(sourceAmbiguous)},${literal(rights)},'test-only','synthetic-ambiguous-receipt',${literal(now)},${literal(now)})`,
  `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slot)},${literal(content)},'facebook',${literal(scheduledAt)},'Africa/Johannesburg','held',${literal(idempotency)},0,3,${literal(now)},${literal(now)})`,
   `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slotSafe)},${literal(contentSafe)},'facebook',${literal(scheduledAtSafe)},'Africa/Johannesburg','held',${literal(idempotencySafe)},0,3,${literal(now)},${literal(now)})`,
-  `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slotAmbiguous)},${literal(contentAmbiguous)},'facebook',${literal(scheduledAtAmbiguous)},'Africa/Johannesburg','held',${literal(idempotencyAmbiguous)},0,3,${literal(now)},${literal(now)})`
+  `INSERT INTO schedule_slots(id,content_id,platform,scheduled_at,timezone,state,idempotency_key,attempt_count,max_attempts,created_at,updated_at) VALUES(${literal(slotAmbiguous)},${literal(contentAmbiguous)},'facebook',${literal(scheduledAtAmbiguous)},'Africa/Johannesburg','held',${literal(idempotencyAmbiguous)},0,1,${literal(now)},${literal(now)})`
 ].join(";\n");
 let worker,stdout="",stderr="";
 async function stopWorker(){
