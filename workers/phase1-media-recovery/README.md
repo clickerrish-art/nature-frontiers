@@ -71,6 +71,30 @@ Commit `e2c5913d7c98615fb5cedcabd497d432d6623d9c` was the exact PR head when the
 
 These are GitHub Actions results for that exact source commit. They establish offline CI only; they do not establish deployed v21 equivalence, live D1 schema parity, Cloudflare runtime behavior, or deployment readiness. The CI results above apply only to `e2c5913d7c98615fb5cedcabd497d432d6623d9c`. The follow-up documentation commit `e2f3396d47cae9cccf68fefe3c911bf9242f2b32` is the current PR head and has its own GitHub Actions runs in progress; do not attribute the earlier passing results to that newer commit.
 
+### Recovery-source search result and rehearsal schema evidence — 2026-11-29
+
+**Actual isolated publisher v21 source: NOT RECOVERED.** The recorded deployed bundle SHA-256 remains `4c305337c6c4982fd6269df33dde56738a440bbc325325fe5258ba6e0873f1ee`. A recursive tree inspection of this branch (160 entries) found no v21 source archive, bundle, or matching module source. Searches of the repository's indexed code for the exact SHA, v21 publisher source, and source-bundle terms returned no result. The checked workflow runs inspected for this PR are validation runs; the latest validation run has no artifacts. The recovered staging v25 source and the source-controlled Phase 1 entrypoints are not substitutes for the v21 bundle. The available repository evidence does not expose the historical deployed module bytes, so the v21 module-by-module comparison cannot be completed from the connected GitHub source currently available.
+
+**Rehearsal schema: NOT RECOVERED; staging snapshot is explicitly not the rehearsal schema.** The only checked-in full schema snapshot reviewed is `workers/nature-frontiers-staging-recovered/schema.snapshot.sql`, a read-only snapshot of the separate staging generation. Its `worker_runs` table is keyed to `schedule_slot_id` and contains `worker_id`, `state`, `started_at`, `heartbeat_at`, `finished_at` and `error_code`; it has no `publisher_job_id`, `lease_owner` or `lease_generation`. Its `publication_attempts` table has no lifecycle job/attempt/hash/lease/worker-run extension columns. The snapshot contains neither `publisher_jobs` nor `publisher_job_events`. The staging `schedule_slots` model is not a substitute for the lifecycle rehearsal's publisher-job model.
+
+The staging migration reconciliation report documents the separate 25-table / 19-index / 31-trigger staging schema and incomplete historical migration lineage. It explicitly warns that the snapshot is not an executable migration. Do not point the lifecycle rehearsal at staging, infer missing rehearsal DDL from the staging snapshot, or apply staging DDL as a rehearsal shortcut.
+
+Recovery inputs required to close these two gaps are:
+1. An authorized export of the exact isolated publisher v21 deployed bundle/module source, including module names and dependency graph, with its SHA-256 verified against the recorded bundle fingerprint.
+2. The exact disposable lifecycle rehearsal D1 schema and migration files/ledger, including trigger/index/foreign-key definitions and the exact migration checksums used by the rehearsal target.
+
+Until those artifacts are obtained, keep both items BLOCKED / NOT_TESTED. No Cloudflare historical-version source retrieval, deployment, live Worker invocation, D1 query, or D1/R2 mutation was performed in this pass.
+
+### Latest exact-head CI — 2026-11-29
+
+Current PR head at verification: `e77162612088435ae628390034fad9f7ab753e1f`.
+
+- Durable publisher Worker validation: run `46279405450`, `success`.
+- Publishing safety: run `46279405456`, `success`; Instagram preflight and both publisher jobs were skipped by the safety gates.
+- Staging Meta OAuth validation: run `46279405478`, `success`.
+
+The durable publisher validation job completed successfully, including the expanded Phase 1 recovery tests. These are offline CI results only; they do not recover v21 source or establish rehearsal schema parity.
+
 ### Distinct deployed Worker identities
 
 Do not conflate the isolated publisher test Worker with the recovered Nature Frontiers staging Worker. The isolated test deployment was reported as version 21 and its bundle was previously observed to contain a `scheduled()` handler. The separate `nature-frontiers-staging` deployment was recovered as version 25; its captured resource metadata lists only the `fetch` event handler, and its source snapshot has a different seven-module entrypoint bundle. The version-25 finding does not clear the version-21 mismatch.
