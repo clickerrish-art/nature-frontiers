@@ -14,7 +14,7 @@ staging Worker, production resources, and Meta provider mutation paths.
 - The outer recovery response is captured with its HTTP status, headers, and exact body bytes, written under a unique append-only R2 run key, then read back and SHA-256 verified.
 - Structured `console.log` / `console.error` events contain run IDs and hashes, never bearer tokens or HMAC signatures.
 - The existing owner-only `NF_PUBLISHER_REHEARSAL_OWNER_TOKEN` secret is deliberately reused for this isolated Worker route; no new secret value is committed or exposed.
-- No scheduled handler or Cron trigger is present. Recovery can run only through the owner-authenticated `POST /__phase1-test/run` route; the request requires the bearer token in the Authorization header and rejects query parameters.
+- The source-controlled publisher entrypoint exports `fetch` only and has no `scheduled()` handler; the media Worker entrypoint likewise exports `fetch` only. Regression tests assert both runtime exports have no `scheduled` property. Recovery can run only through the owner-authenticated `POST /__phase1-test/run` route; the request requires the bearer token in the Authorization header and rejects query parameters.
 
 ## Five acceptance assertions
 
@@ -29,3 +29,8 @@ The test suite uses an in-memory R2/service-binding simulator and makes no Cloud
 ## Deployment boundary
 
 The isolated Worker must retain its existing R2, service, D1, Media, and secret bindings. Enable Cloudflare Worker Observability logs for the isolated test Worker when uploading the reviewed source bundle. Do not attach a Cron schedule, modify staging/production resources, or enable provider publishing as part of this work.
+
+
+## Deployed-version reconciliation status
+
+A previous read-only inspection of the isolated publisher deployment (version 21) found that its deployed bundle still contained a `scheduled()` handler, even though no Cron trigger was attached at that time. The source-controlled entrypoint in this directory does not contain that handler. **This source/deployment mismatch is not resolved in the live Worker**: no deployment or live invocation was performed because the zero-cost impact of Cloudflare operations has not been established. Treat the deployed version as NOT_RECONCILED until a separately authorized, cost-verified deployment can replace it. Do not attach a Cron trigger. The source-level regression test prevents the unsafe handler from being reintroduced into this branch.
