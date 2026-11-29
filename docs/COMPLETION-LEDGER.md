@@ -1,6 +1,6 @@
 # Nature Frontiers completion ledger
 
-Reviewed implementation commit: `d2cf23d1e339a2e7607091efdae79abfda2f592c`
+Reviewed implementation commits: `d2cf23d1e339a2e7607091efdae79abfda2f592c` (root-cause fix), `f49db2eeef150cae50a08afdaf9e57d143215ad1` (boundary-test count correction)
 Branch: `codex/nf-durable-publisher-api`
 PR: [#30](https://github.com/clickerrish-art/nature-frontiers/pull/30) — must remain open, draft and unmerged.
 Scope: Nature Frontiers Facebook + Instagram automation only. No SonicVhibez changes.
@@ -10,8 +10,8 @@ Scope: Nature Frontiers Facebook + Instagram automation only. No SonicVhibez cha
 - Prior exact-head run `46299322053` on `5f2ab155aec6870c411c3b1485a44a267930a607` failed in `workers/nature-frontiers-publisher/worker-api.test.mjs`, step 14 (SQLite-backed content, rights, approvals and durable reservation API). Later test steps were skipped because this required step failed.
 - Root cause confirmed by source inspection: the review-evidence route selected only `id, media_sha256, status`, then read `item.caption` and `item.caption_sha256`. Both required fields were absent from the row, so valid exact-caption hash evidence was rejected.
 - Implementation commit `d2cf23d1e339a2e7607091efdae79abfda2f592c` changes the review-evidence SELECT to include `caption` and `caption_sha256`. Hash comparisons remain strict and unchanged.
-- The same commit adds regression coverage for UTF-8/Unicode, CRLF line endings, tabs, trailing whitespace, punctuation, empty/whitespace-only rejection, and a 10,000-character caption boundary. It asserts exact caption persistence and SHA-256 over UTF-8 bytes.
-- Exact-head CI for `d2cf23d1e339a2e7607091efdae79abfda2f592c` is pending; no test is marked PASS until its run and logs are inspected.
+- The root-cause commit adds regression coverage for UTF-8/Unicode, CRLF line endings, tabs, trailing whitespace, punctuation, empty/whitespace-only rejection, and a 10,000-character caption boundary. It asserts exact caption persistence and SHA-256 over UTF-8 bytes. Follow-up commit `f49db2eeef150cae50a08afdaf9e57d143215ad1` updates the expected content-list count to include the new long-caption fixture.
+- Exact-head CI for the updated branch head is pending; no test is marked PASS until its run and logs are inspected.
 
 ## Authoritative remaining-work ledger
 
