@@ -88,6 +88,7 @@ try{
  assert.doesNotMatch(localConfig,/account_id|r2_buckets|\[triggers\]/i,"local config must have no account, R2 or cron binding");
  assert.match(localConfig,/migrations_dir = "test-fixtures\/durable-publisher-migrations"/);
  runWrangler(["d1","migrations","apply",DB,"--local","--config",CONFIG]);
+ runWrangler(["d1","migrations","apply",DB,"--local","--config",CONFIG]);
  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",sql]);
  await writeFile(new URL("./.dev.vars",import.meta.url),[
   "NF_PUBLISHER_REHEARSAL_OWNER_TOKEN="+token,
