@@ -351,3 +351,55 @@ This entry supersedes the preceding Gate 5 failure status for commit `4bce6a83bd
 - PR #30 remains required to stay OPEN, DRAFT and UNMERGED; `main` remains untouched.
 
 **Single next-gate pointer — Gate 2: integrated publisher state audit.** Inspect all active Facebook and Instagram call paths and their D1 adapter call sites; verify rights revocation/expiry, review and approval invalidation, exact target/content/hash binding, idempotency, concurrent reservations, D1 write failures, ambiguous outcomes, audit completeness and restart behavior. Confirm no active GitHub-JSON fallback can authorize or resume a publication when D1 is unavailable. Add only missing regression coverage and the smallest required implementation change. Do not repeat completed CI steps 1–22 unless a relevant source change invalidates their evidence.
+
+
+## 2026-11-30 — exact-head baseline refresh and Gate 2 audit start
+
+### Repository and PR verification
+
+- Repository: `clickerrish-art/nature-frontiers`.
+- Branch: `codex/nf-durable-publisher-api`.
+- Exact PR head: `81941d556566d619dda51cd1d3e39fab8c241a6c`.
+- PR #30: OPEN, DRAFT, UNMERGED; base remains `codex/instagram-unified-login-setup`.
+- No changes to `main`, no merge, rebase, reset, force-push, deployment, remote D1/R2 mutation, Cron activation or live Meta publishing.
+
+### Exact-head workflow evidence
+
+The following runs are associated with the supplied exact head and completed successfully:
+
+| Workflow | Run ID | Job ID | Conclusion | Step evidence |
+|---|---:|---:|---|---|
+| Nature Frontiers durable publisher Worker validation | 46318019514 | 141519360245 | PASS | Steps 1–22 all completed SUCCESS; no skipped steps in this required sequence. |
+| Nature Frontiers durable publisher Worker validation | 46318024389 | 141519375426 | PASS | Steps 1–22 all completed SUCCESS; no skipped steps in this required sequence. |
+| Durable publisher media handoff tests | 46318024384 | 141519375381 | PASS | Test step 4 completed SUCCESS. |
+| Nature Frontiers staging Meta OAuth validation | 46318024482 | 141519375562 | PASS | Syntax step 4 and Facebook OAuth scope-isolation step 5 completed SUCCESS. |
+| Nature Frontiers publishing (gated) | 46318024370 | 141519375279 | PASS | Safety steps 4–18 completed SUCCESS. |
+
+The gated publishing workflow also contains intentional external/live verification skips; these are not promoted to PASS:
+- Instagram preflight job 141519435708: offline contracts step 4 PASS; Unified Login SUAT step 5 SKIPPED.
+- Facebook publisher job 141519435838: offline durable publisher contract step 4 PASS; live Facebook Page adapter step 5 SKIPPED.
+- Instagram publisher job 141519484669: offline durable publisher contract step 4 PASS; live Instagram publisher step 5 SKIPPED.
+
+The Worker validation steps include catalogue validation, migration/D1 contracts, syntax, mocked FB/IG adapter contracts, disposable local D1 lifecycle, publisher schema/rollback, Wrangler local D1 API, health/media/webhook routes, content/rights/approval/reservation API, Meta webhook verifier, Instagram API/campaign/media/readiness contracts, cross-platform prepublish gate, fail-closed controls and CI credential isolation. Mocked contracts remain MOCKED; no live provider behavior is inferred.
+
+### Gate 2 — integrated durable publisher state audit
+
+Status: INCOMPLETE; source inspection underway. No Gate 2 completion claim is made by the baseline CI alone.
+
+Files inspected at this head:
+- `scripts/publish-facebook.mjs`
+- `scripts/facebook-durable-publisher.mjs`
+- `scripts/publish-instagram.mjs`
+- `scripts/instagram-durable-publisher.mjs`
+- `scripts/instagram-state-store.mjs`
+- `scripts/durable-publisher-api.mjs`
+
+Initial source observations requiring full route/adapter/test tracing:
+- Facebook entry point calls the shared durable publisher API and the Facebook durable executor. The executor binds approved content, caption hash, media hash, target Page ID and idempotency key to a D1 reservation; it audits before dispatch and holds transport/uncertain outcomes for owner reconciliation. The inspected executor currently dispatches a Page `/feed` message request; media upload/preparation is not evidenced by this call path and must be reconciled against the platform capability scope rather than assumed.
+- Instagram entry point calls the shared durable API, and its active campaign state store is `createDurableInstagramStateStore`, which advances container creation, persisted container ID and publish phases through the D1 progress API. The legacy GitHub JSON store remains defined in `scripts/instagram-state-store.mjs`; its active use or reachability must be searched across all runtime entry points and tests before classifying JSON state as non-authoritative.
+- Instagram script also reads a local JSON circuit-breaker file as an additional stop condition. The durable executor independently reads the shared API circuit breaker; determine whether the JSON read is merely conservative configuration or can affect recovery/authorization.
+- Exact rights revocation/expiry, approval invalidation, reservation expiry, D1 write-failure and all transition/audit failure windows remain to be verified at the Worker route and SQL transaction level.
+
+### Next exact action
+
+Continue Gate 2 without editing: inspect the Worker API routes and D1 SQL for reservation creation, approval/rights revalidation, provider progress, reconciliation, owner recovery/release and append-only audit; search all active runtime imports/call sites for GitHub JSON state stores and circuit-breaker JSON. Map each required guarantee to an existing exact-head test or a concrete missing regression. Only then make the smallest proven correction.
