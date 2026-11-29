@@ -209,6 +209,12 @@ try{
   const expiredAt="2020-01-01T00:00:00.000Z";
   const safeExpireSql="UPDATE publisher_jobs SET lease_expires_at="+literal(expiredAt)+",transition_seq=transition_seq+1,transition_type="+literal("test.lease.expired")+",transition_actor="+literal(OWNER)+",transition_details_json="+literal("{}")+",updated_at="+literal(expiredAt)+" WHERE id="+literal(safeJobId)+" AND status="+literal("leased")+" AND lease_generation="+safeState.data.job.lease_generation+" AND lease_owner="+literal(OWNER);
   runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",safeExpireSql]);
+  const failSafeReaper="CREATE TRIGGER local_fail_safe_reaper BEFORE UPDATE OF state ON worker_runs WHEN NEW.publisher_job_id="+literal(safeJobId)+" AND NEW.state='abandoned' BEGIN SELECT RAISE(ABORT,'injected local safe-reaper worker-run failure'); END";
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failSafeReaper]);
+  const failedSafeMaintenance=await call("/api/publisher/maintenance",{});assert.ok(failedSafeMaintenance.status>=500,JSON.stringify(failedSafeMaintenance.data));
+  const safeReaperRollback=runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","SELECT CASE WHEN (SELECT status FROM publisher_jobs WHERE id="+literal(safeJobId)+")='leased' AND (SELECT state FROM worker_runs WHERE publisher_job_id="+literal(safeJobId)+")='started' THEN 'SAFE_REAPER_BATCH_ROLLED_BACK' ELSE 'SAFE_REAPER_BATCH_PARTIAL' END AS result"]);
+  assert.match(safeReaperRollback,/SAFE_REAPER_BATCH_ROLLED_BACK/);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_safe_reaper"]);
   const safeMaintenance=await call("/api/publisher/maintenance",{});assert.equal(safeMaintenance.status,200,JSON.stringify(safeMaintenance.data));assert.equal(safeMaintenance.data.recovered,1);assert.equal(safeMaintenance.data.providerMutation,false);
   const safeAfter=await call("/api/publisher/jobs/"+safeJobId,undefined,"GET");assert.equal(safeAfter.data.job.status,"approved");assert.equal(safeAfter.data.job.lease_owner,null);
   assert.ok(safeAfter.data.events.some(x=>x.actor==="system:publisher-lease-reaper"&&x.actor_role==="system"));
@@ -239,6 +245,12 @@ try{
   const ambiguousState=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");
   const ambiguousExpireSql="UPDATE publisher_jobs SET lease_expires_at="+literal(expiredAt)+",transition_seq=transition_seq+1,transition_type="+literal("test.lease.expired")+",transition_actor="+literal(OWNER)+",transition_details_json="+literal("{}")+",updated_at="+literal(expiredAt)+" WHERE id="+literal(ambiguousJobId)+" AND status="+literal("attempt_reserved")+" AND lease_generation="+ambiguousState.data.job.lease_generation+" AND lease_owner="+literal(OWNER);
   runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",ambiguousExpireSql]);
+  const failAmbiguousReaper="CREATE TRIGGER local_fail_ambiguous_reaper BEFORE UPDATE OF state ON worker_runs WHEN NEW.publisher_job_id="+literal(ambiguousJobId)+" AND NEW.state='abandoned' BEGIN SELECT RAISE(ABORT,'injected local ambiguous-reaper worker-run failure'); END";
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failAmbiguousReaper]);
+  const failedAmbiguousMaintenance=await call("/api/publisher/maintenance",{});assert.ok(failedAmbiguousMaintenance.status>=500,JSON.stringify(failedAmbiguousMaintenance.data));
+  const ambiguousReaperRollback=runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","SELECT CASE WHEN (SELECT status FROM publisher_jobs WHERE id="+literal(ambiguousJobId)+")='attempt_reserved' AND (SELECT state FROM publication_attempts WHERE publisher_job_id="+literal(ambiguousJobId)+")='reserved' AND (SELECT state FROM worker_runs WHERE publisher_job_id="+literal(ambiguousJobId)+")='started' THEN 'AMBIGUOUS_REAPER_BATCH_ROLLED_BACK' ELSE 'AMBIGUOUS_REAPER_BATCH_PARTIAL' END AS result"]);
+  assert.match(ambiguousReaperRollback,/AMBIGUOUS_REAPER_BATCH_ROLLED_BACK/);
+  runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_ambiguous_reaper"]);
   const ambiguousMaintenance=await call("/api/publisher/maintenance",{});assert.equal(ambiguousMaintenance.status,200,JSON.stringify(ambiguousMaintenance.data));assert.equal(ambiguousMaintenance.data.reconciliationRequired,1);assert.equal(ambiguousMaintenance.data.providerMutation,false);
   const ambiguousAfter=await call("/api/publisher/jobs/"+ambiguousJobId,undefined,"GET");assert.equal(ambiguousAfter.data.job.status,"reconciliation_required");
   assert.ok(ambiguousAfter.data.events.some(x=>x.actor==="system:publisher-lease-reaper"&&x.actor_role==="system"));
