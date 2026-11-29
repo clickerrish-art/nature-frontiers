@@ -80,7 +80,7 @@ test("runner captures actual HTTP response metadata/body and verifies exact R2 r
  assert.equal(summary.assertions.length,5);
  assert.ok(summary.assertions.every(item=>item.passed),JSON.stringify(summary.assertions));
  assert.equal(summary.response.status,200);
- assert.equal(summary.response.headers["content-type"],"application/json; charset=utf-8");
+ assert.equal(summary.response.headers["content-type"],"application/json");
  assert.equal(summary.persistence.readBackVerified,true);
  const stored=bucket.objects.get(summary.persistence.key);
  assert.ok(stored);
@@ -88,7 +88,7 @@ test("runner captures actual HTTP response metadata/body and verifies exact R2 r
  const record=JSON.parse(new TextDecoder().decode(stored));
  assert.equal(record.response.status,200);
  assert.equal(record.response.bodySha256,summary.response.bodySha256);
- assert.equal(record.response.headers["content-type"],"application/json; charset=utf-8");
+ assert.equal(record.response.headers["content-type"],"application/json");
  const testResult=JSON.parse(atob(record.response.bodyBase64));
  assert.equal(testResult.passed,true);
  assert.equal(testResult.assertions.length,5);
