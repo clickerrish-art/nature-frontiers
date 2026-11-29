@@ -16,7 +16,7 @@ async function readBody(request){const raw=await request.text();if(raw.length>MA
 function principal(session,env){const id=session?.user?.id,role=session?.user?.role;if(typeof id!=="string"||!id)throw fail("Owner session required",403);if(role==="owner")return {actor:id,ownerId:id,actorRole:"owner",system:false};if(role==="system"&&id==="system:publisher-planner"&&env.NF_DURABLE_PUBLISHER_PLAN_ONLY==="true")return {actor:id,ownerId:null,actorRole:"system",system:true};throw fail("Owner session required",403)}
 function publisherDatabase(env){
  if(env.NF_PUBLISHER_REHEARSAL_MODE==="true"&&env.PUBLISHER_REHEARSAL_DB&&env.NF_PUBLISHER_REHEARSAL_TARGET_ID==="nf-phase2-publisher-lifecycle-20261129")return env.PUBLISHER_REHEARSAL_DB;
- if(env.NF_DURABLE_PUBLISHER_PLAN_ONLY==="true"&&env.DB)return env.DB;
+ if(env.NF_DURABLE_PUBLISHER_PLAN_ONLY==="true"&&env.NF_PUBLISHER_REHEARSAL_TARGET_ID==="nf-phase2-publisher-lifecycle-20261129"&&env.DB)return env.DB;
  throw fail("Publisher lifecycle requires an explicitly enabled plan-only D1 binding",503);
 }
 async function enforcePlanOnlySafety(db){
