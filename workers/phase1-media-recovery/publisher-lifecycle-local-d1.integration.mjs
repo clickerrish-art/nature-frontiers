@@ -103,14 +103,14 @@ try{
    'database_id = "'+randomUUID()+'"',
    'migrations_dir = "migrations"',
    ''
-  ].join("\\n"));
+  ].join("\n"));
   const migrationArgs=["--config",migrationConfig,"--persist-to",migrationState];
-  const failingMigration="CREATE TABLE migration_failure_atomicity_probe(id INTEGER PRIMARY KEY);\\nINSERT INTO migration_failure_atomicity_probe(id) VALUES(1);\\nTHIS IS DELIBERATELY INVALID SQL;";
+  const failingMigration="CREATE TABLE migration_failure_atomicity_probe(id INTEGER PRIMARY KEY);\nINSERT INTO migration_failure_atomicity_probe(id) VALUES(1);\nTHIS IS DELIBERATELY INVALID SQL;";
   await writeFile(join(isolatedMigrations,"0020_failure_atomicity_probe.sql"),failingMigration);
   assert.throws(()=>runWrangler(["d1","migrations","apply",migrationDb,"--local",...migrationArgs]),/Wrangler rehearsal command failed/,"deliberately broken migration must fail");
   const rollbackProbe=runWrangler(["d1","execute",migrationDb,"--local",...migrationArgs,"--command","SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='migration_failure_atomicity_probe') AND NOT EXISTS(SELECT 1 FROM d1_migrations WHERE name='0020_failure_atomicity_probe.sql') THEN 'MIGRATION_FAILURE_ROLLED_BACK' ELSE 'MIGRATION_FAILURE_LEFT_PARTIAL_STATE' END AS result"]);
   assert.match(rollbackProbe,/MIGRATION_FAILURE_ROLLED_BACK/,"failed migration must leave neither partial DDL nor a ledger row");
-  await writeFile(join(isolatedMigrations,"0020_failure_atomicity_probe.sql"),"CREATE TABLE migration_failure_atomicity_probe(id INTEGER PRIMARY KEY);\\nINSERT INTO migration_failure_atomicity_probe(id) VALUES(1);");
+  await writeFile(join(isolatedMigrations,"0020_failure_atomicity_probe.sql"),"CREATE TABLE migration_failure_atomicity_probe(id INTEGER PRIMARY KEY);\nINSERT INTO migration_failure_atomicity_probe(id) VALUES(1);");
   runWrangler(["d1","migrations","apply",migrationDb,"--local",...migrationArgs]);
   const replayProbe=runWrangler(["d1","execute",migrationDb,"--local",...migrationArgs,"--command","SELECT CASE WHEN (SELECT COUNT(*) FROM migration_failure_atomicity_probe)=1 AND (SELECT COUNT(*) FROM d1_migrations WHERE name='0020_failure_atomicity_probe.sql')=1 THEN 'MIGRATION_REPLAY_OK' ELSE 'MIGRATION_REPLAY_BAD' END AS result"]);
   assert.match(replayProbe,/MIGRATION_REPLAY_OK/,"corrected migration must replay once and persist its ledger row");
