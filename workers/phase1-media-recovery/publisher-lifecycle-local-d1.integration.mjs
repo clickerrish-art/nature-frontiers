@@ -22,7 +22,7 @@ const formatCases=createLocalPublisherMediaFixtures().map(fixture=>({
 
 const negativeCases=[
  {key:"missing-private-object",platform:"facebook",contentType:"feed_post",mimeType:"image/png",objectKey:"private-media/local-publisher-fixtures/missing-object.png",mediaSha256:hash("missing-object:"+randomUUID()),bytes:formatCases[0].bytes},
- {key:"mismatched-private-object-hash",platform:"facebook",contentType:"feed_post",mimeType:"image/png",objectKey:formatCases[0].key,mediaSha256:hash("wrong-manifest-hash:"+randomUUID()),bytes:formatCases[0].bytes}
+ {key:"mismatched-private-object-hash",platform:"facebook",contentType:"feed_post",mimeType:"image/png",objectKey:"private-media/local-publisher-fixtures/mismatched-hash.png",mediaSha256:hash("wrong-manifest-hash:"+randomUUID()),bytes:formatCases[0].bytes}
 ].map(fixture=>({...fixture,contentId:randomUUID(),slotId:randomUUID(),approvalId:randomUUID(),rightsId:randomUUID(),rightsSha256:hash("negative-rights:"+randomUUID()),sourceSha256:hash("negative-source:"+randomUUID()),scheduledAt:new Date(Date.now()+5*60*60*1000).toISOString(),idempotencyKey:"nf-publisher-negative:"+randomUUID()}));
 const allFixtureCases=[...formatCases,...negativeCases];
 const formatFixtureSql=allFixtureCases.flatMap(item=>{
