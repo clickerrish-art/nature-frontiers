@@ -225,7 +225,7 @@ try{
   const failReleaseWorker="CREATE TRIGGER local_fail_release_worker BEFORE UPDATE OF state ON worker_runs WHEN NEW.publisher_job_id="+literal(safeJobId)+" AND NEW.state='abandoned' BEGIN SELECT RAISE(ABORT,'injected local lease-release worker-run failure'); END";
   runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command",failReleaseWorker]);
   const failedRelease=await call("/api/publisher/jobs/"+safeJobId+"/release",{expectedHash:safeHash,leaseToken:releaseClaim.data.leaseToken});assert.ok(failedRelease.status>=500,JSON.stringify(failedRelease.data));
-  const releaseRollbackProbe=runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","SELECT CASE WHEN (SELECT status FROM publisher_jobs WHERE id="+literal(safeJobId)+")='leased' AND (SELECT state FROM worker_runs WHERE publisher_job_id="+literal(safeJobId)+")='started' THEN 'RELEASE_BATCH_ROLLED_BACK' ELSE 'RELEASE_BATCH_PARTIAL' END AS result"]);
+  const releaseRollbackProbe=runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","SELECT CASE WHEN (SELECT status FROM publisher_jobs WHERE id="+literal(safeJobId)+")='leased' AND EXISTS(SELECT 1 FROM worker_runs WHERE publisher_job_id="+literal(safeJobId)+" AND state='started') THEN 'RELEASE_BATCH_ROLLED_BACK' ELSE 'RELEASE_BATCH_PARTIAL' END AS result"]);
   assert.match(releaseRollbackProbe,/RELEASE_BATCH_ROLLED_BACK/);
   runWrangler(["d1","execute",DB,"--local","--config",CONFIG,"--command","DROP TRIGGER local_fail_release_worker"]);
   const releaseResult=await call("/api/publisher/jobs/"+safeJobId+"/release",{expectedHash:safeHash,leaseToken:releaseClaim.data.leaseToken});assert.equal(releaseResult.status,200,JSON.stringify(releaseResult.data));
