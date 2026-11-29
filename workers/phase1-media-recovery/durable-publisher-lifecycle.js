@@ -183,7 +183,7 @@ export async function handleDurablePublisherLifecycle(request,env,session){
    if(job.status!=="approved")throw fail("Only an owner-approved publisher job can enter media preparation",409);
    const payload=JSON.parse(job.payload_json||"{}");
    const adapter=resolvePublisherAdapter({platform:job.platform,contentType:payload.contentType});
-   const media=await loadApprovedPublisherMedia({db,bucket:env.MEDIA_BUCKET,job,mediaBinding:env.MEDIA});
+   const media=await loadApprovedPublisherMedia({db,bucket:env.MEDIA_BUCKET,job,mediaBinding:env.MEDIA,createImageBitmapImpl:env.NF_PUBLISHER_LOCAL_D1_TESTS==="true"?env.NF_LOCAL_TEST_CREATE_IMAGE_BITMAP:undefined});
    const prepared=prepareWorkerPublisherAdapter({job,media});
    if(adapter.adapterId!==prepared.adapterId||adapter.status!=="WORKER_NATIVE_PREPARE_ONLY"||
       adapter.dispatchEnabled!==false||adapter.providerMutation!==false)
