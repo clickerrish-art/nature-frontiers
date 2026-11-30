@@ -152,7 +152,8 @@ for (const [id, invalidCaption] of [["empty-caption-001", ""], ["blank-caption-0
   });
   assert.equal(invalid.status, 400, "empty and whitespace-only captions must be rejected");
 }
-const longCaption = "L".repeat(9999) + "!";
+const feedAttribution = "Image: Creator via Pexels.";
+const longCaption = "L".repeat(10000 - feedAttribution.length - 1) + "\n" + feedAttribution;
 const longCaptionHash = createHash("sha256").update(longCaption, "utf8").digest("hex");
 const longCaptionCreated = await call("/api/content", "POST", {
   id: "long-caption-001", content_type: "feed_post", caption: longCaption,
@@ -406,7 +407,7 @@ assert.equal((await call("/api/content/facebook-feed-photo-001/media-evidence", 
   provenance_review_passed: true, provenance_reviewer: "forged-body-reviewer",
   provenance_reviewed_at: "2026-11-21T05:05:00.000Z",
   on_screen_disclosure_text: "Licensed stock image — illustrative.",
-  on_screen_disclosure_media_sha256: feedMediaHash, caption_attribution: "Image: Creator via Pexels."
+  on_screen_disclosure_media_sha256: feedMediaHash, caption_attribution: feedAttribution
 }, "reviewer")).status, 200);
 const feedReviewBody = {
   content_sha256: feedMediaHash, caption_sha256: feedCaptionHash,
