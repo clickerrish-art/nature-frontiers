@@ -109,6 +109,11 @@ export function createDurablePublisherApi({
       if (typeof contentId !== "string" || !contentId.trim()) throw new Error("A content ID is required.");
       return request("publisher", "/api/content/" + encodeURIComponent(contentId));
     },
+    getContentAsOwner(contentId) {
+      if (!roles.owner) throw new Error("A separately configured owner identity is required for recovery.");
+      if (typeof contentId !== "string" || !contentId.trim()) throw new Error("A content ID is required.");
+      return request("owner", "/api/content/" + encodeURIComponent(contentId));
+    },
     reservePublication({ contentId, platform, accountId, idempotencyKey, mediaSha256, captionSha256 }) {
       return request("publisher", "/api/publication-reservations", {
         method: "POST",
