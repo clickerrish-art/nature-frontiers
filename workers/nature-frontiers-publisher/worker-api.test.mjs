@@ -425,7 +425,8 @@ assert.equal((await call("/api/content/facebook-feed-photo-001/approval", "POST"
 }, "reviewer")).status, 200);
 const feedReservation = await call("/api/publication-reservations", "POST", {
   content_id: "facebook-feed-photo-001", platform: "facebook", account_id: "1431329126735709",
-  idempotency_key: "facebook-feed-post-progress-001", media_sha256: feedMediaHash
+  idempotency_key: "facebook-feed-post-progress-001", media_sha256: feedMediaHash,
+  caption_sha256: feedCaptionHash
 }, "publisher");
 assert.equal(feedReservation.status, 201);
 const feedReservationJson = await feedReservation.json();
