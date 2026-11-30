@@ -92,6 +92,25 @@ const tests = [
     }), /D1 unavailable/);
     assert.equal((await store.read()).reservations["ig-campaign-1"].status, "reserved");
   }],
+  ["D1 state store rejects a denied final publish checkpoint before calling Meta", async () => {
+    const stateStore = createDurableInstagramStateStore({
+      campaignId: "ig-campaign-1",
+      reservation: { reservation_id: "attempt-d1-005", provider_phase: "container_created", provider_container_id: "ig-container-expired" },
+      updateProgress: async ({ expectedPhase, phase }) => {
+        assert.equal(expectedPhase, "container_created");
+        assert.equal(phase, "publishing");
+        throw new Error("Durable publisher API rejected the request (HTTP 409, current_approval_verified_rights_and_media_evidence_required).");
+      }
+    });
+    const { api, calls } = makeApi();
+    await assert.rejects(() => runInstagramCampaign({
+      campaign: validCampaign(), policy, env: liveEnv, stateStore, mediaHost, api, now
+    }), /HTTP 409/);
+    assert.equal((await stateStore.read()).reservations["ig-campaign-1"].status, "container_created");
+    assert.ok(calls.includes("status"));
+    assert.ok(calls.includes("quota"));
+    assert.ok(!calls.includes("publish"), "Meta publish must not be called after the durable final checkpoint is denied");
+  }],
   ["missing technical media preflight is blocked", () => { const c=validCampaign(); delete c.media_assets[0].technical_check; assert.ok(validateInstagramCampaign(c,[],policy,now).issues.some(x=>x.code==="MEDIA_TECHNICAL_CHECK_MISSING")); }],
   ["Reel without explicit feed-sharing preference is blocked", () => { const c=validCampaign(); c.media_assets[0].kind="reel"; c.media_assets[0].share_to_feed=undefined; c.media_assets[0].technical_check={status:"passed",tool:"ffprobe",kind:"reel",sha256:sha,checked_at:"2026-11-16T11:00:00.000Z",file_size:100,format:"mp4",width:1080,height:1920,aspect_ratio:0.5625,video:{codec:"h264",fps:30,duration_seconds:60,bitrate_bps:10000000}}; c.human_approval.media_sha256=[sha]; assert.ok(validateInstagramCampaign(c,[],policy,now).issues.some(x=>x.code==="REEL_FEED_SETTING_MISSING")); }],
   ["complete Instagram approval and rights evidence passes", () => assert.equal(validateInstagramCampaign(validCampaign(), [], policy, now).ok, true)],

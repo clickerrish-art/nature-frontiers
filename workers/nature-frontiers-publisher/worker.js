@@ -733,7 +733,7 @@ async function handlePublisherApi(request, env) {
         (expectedPhase === "container_creating" && phase === "container_created" && typeof containerId === "string" && /^[A-Za-z0-9_.:-]{1,256}$/.test(containerId)) ||
         (expectedPhase === "container_created" && phase === "publishing" && containerId === null);
       if (!API_ID.test(attemptId) || !valid) return json({ ok: false, error: "invalid_publication_progress_transition" }, 400);
-      const attempt = await apiFirst(env, "SELECT id,content_id,platform,state,provider_phase,provider_container_id FROM publication_attempts WHERE id = ?", [attemptId]);
+      const attempt = await apiFirst(env, "SELECT id,content_id,platform,state,provider_phase,provider_container_id,caption_sha256,media_sha256,account_id FROM publication_attempts WHERE id = ?", [attemptId]);
       if (!attempt) return json({ ok: false, error: "publication_attempt_not_found" }, 404);
       if (attempt.platform !== "instagram") return json({ ok: false, error: "provider_progress_only_supported_for_instagram" }, 409);
       if (attempt.state !== "reserved") return json({ ok: false, error: "owner_reconciliation_required" }, 409);
@@ -742,14 +742,50 @@ async function handlePublisherApi(request, env) {
         return json({ ok: true, reservation_id: attemptId, provider_phase: phase, idempotent_replay: true });
       }
       if (attempt.provider_phase !== expectedPhase) return json({ ok: false, error: "publication_progress_state_conflict" }, 409);
+      if (phase === "publishing") {
+        const item = await apiFirst(env, "SELECT id,caption,caption_sha256,media_sha256,status FROM content_items WHERE id = ?", [attempt.content_id]);
+        const [rights, evidence, reviewEvidence, approval, target, circuit] = await Promise.all([
+          apiFirst(env, "SELECT * FROM media_rights WHERE media_sha256 = ?", [attempt.media_sha256]),
+          apiFirst(env, "SELECT * FROM media_evidence WHERE media_sha256 = ?", [attempt.media_sha256]),
+          apiFirst(env, "SELECT * FROM review_evidence WHERE content_id = ? AND content_sha256 = ? AND caption_sha256 = ?", [attempt.content_id, attempt.media_sha256, attempt.caption_sha256]),
+          apiFirst(env, "SELECT id, decision, content_sha256, caption_sha256 FROM approvals WHERE content_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", [attempt.content_id]),
+          apiFirst(env, "SELECT account_id, status FROM content_targets WHERE content_id = ? AND platform = 'instagram'", [attempt.content_id]),
+          apiFirst(env, "SELECT is_open FROM publisher_circuit_breaker WHERE id = 1")
+        ]);
+        const configuredAccount = env.META_INSTAGRAM_USER_ID;
+        const expectedAccount = env.META_EXPECTED_INSTAGRAM_USER_ID;
+        if (!item || item.status !== "publishing" || item.media_sha256 !== attempt.media_sha256 ||
+            item.caption_sha256 !== attempt.caption_sha256 ||
+            !validRightsRecord(rights) ||
+            !validMediaEvidence(evidence, item.caption, item.media_sha256) ||
+            !validReviewEvidence(reviewEvidence, item.id, item.media_sha256, item.caption_sha256) ||
+            approval?.decision !== "approved" || approval.content_sha256 !== item.media_sha256 ||
+            approval.caption_sha256 !== item.caption_sha256 ||
+            !configuredAccount || configuredAccount !== expectedAccount || attempt.account_id !== configuredAccount ||
+            target?.account_id !== attempt.account_id || target.status !== "publishing") {
+          return json({ ok: false, error: "current_approval_verified_rights_and_media_evidence_required" }, 409);
+        }
+        if (circuit?.is_open === 1) return json({ ok: false, error: "meta_circuit_breaker_open" }, 423);
+      }
+      const progressUpdateSql = phase === "publishing"
+        ? "UPDATE publication_attempts SET provider_phase = ?, provider_container_id = COALESCE(?, provider_container_id) WHERE id = ? AND platform = 'instagram' AND state = 'reserved' AND provider_phase = ? AND (? IS NULL OR provider_container_id IS NULL OR provider_container_id = ?) AND EXISTS (SELECT 1 FROM content_items c WHERE c.id = ? AND c.status = 'publishing' AND c.media_sha256 = ? AND c.caption_sha256 = ?) AND EXISTS (SELECT 1 FROM media_rights r WHERE r.media_sha256 = ? AND r.rights_status IN ('licensed','owned','public_domain') AND r.verified_by IS NOT NULL AND r.verified_at IS NOT NULL AND (r.expires_at IS NULL OR julianday(r.expires_at) > julianday('now'))) AND EXISTS (SELECT 1 FROM approvals a WHERE a.content_id = ? AND a.decision = 'approved' AND a.content_sha256 = ? AND a.caption_sha256 = ? AND a.rowid = (SELECT a2.rowid FROM approvals a2 WHERE a2.content_id = ? ORDER BY a2.created_at DESC, a2.rowid DESC LIMIT 1)) AND EXISTS (SELECT 1 FROM media_evidence e WHERE e.media_sha256 = ?) AND EXISTS (SELECT 1 FROM review_evidence re WHERE re.content_id = ? AND re.content_sha256 = ? AND re.caption_sha256 = ?) AND EXISTS (SELECT 1 FROM content_targets t WHERE t.content_id = ? AND t.platform = 'instagram' AND t.account_id = ? AND t.status = 'publishing') AND NOT EXISTS (SELECT 1 FROM publisher_circuit_breaker b WHERE b.id = 1 AND b.is_open = 1)"
+        : "UPDATE publication_attempts SET provider_phase = ?, provider_container_id = COALESCE(?, provider_container_id) WHERE id = ? AND platform = 'instagram' AND state = 'reserved' AND provider_phase = ? AND (? IS NULL OR provider_container_id IS NULL OR provider_container_id = ?)";
+      const progressUpdateParams = phase === "publishing"
+        ? [phase, containerId, attemptId, expectedPhase, containerId, containerId,
+          attempt.content_id, attempt.media_sha256, attempt.caption_sha256,
+          attempt.media_sha256,
+          attempt.content_id, attempt.media_sha256, attempt.caption_sha256, attempt.content_id,
+          attempt.media_sha256,
+          attempt.content_id, attempt.media_sha256, attempt.caption_sha256,
+          attempt.content_id, attempt.account_id]
+        : [phase, containerId, attemptId, expectedPhase, containerId, containerId];
       const results = await apiBatch(env, [
-        apiStatement(env, "UPDATE publication_attempts SET provider_phase = ?, provider_container_id = COALESCE(?, provider_container_id) WHERE id = ? AND platform = 'instagram' AND state = 'reserved' AND provider_phase = ? AND (? IS NULL OR provider_container_id IS NULL OR provider_container_id = ?)",
-          [phase, containerId, attemptId, expectedPhase, containerId, containerId]),
+        apiStatement(env, progressUpdateSql, progressUpdateParams),
         apiStatement(env, "INSERT INTO audit_events (id,event_type,content_id,actor,details_json,created_at) SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1",
           [crypto.randomUUID(), "publication.progress." + phase, attempt.content_id, principal.actor,
             JSON.stringify({ reservation_id: attemptId, provider_phase: phase, provider_container_id: containerId }), timestamp])
       ]);
-      if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1) return json({ ok: false, error: "publication_progress_state_conflict" }, 409);
+      if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1) return json({ ok: false, error: phase === "publishing" ? "current_publish_authorization_changed" : "publication_progress_state_conflict" }, 409);
       return json({ ok: true, reservation_id: attemptId, provider_phase: phase, provider_container_id: containerId });
     }
 

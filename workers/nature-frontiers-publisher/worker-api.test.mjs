@@ -421,6 +421,28 @@ assert.equal(database.prepare("SELECT provider_phase FROM publication_attempts W
   "blocked resume must preserve the durable provider checkpoint without advancing it");
 // Restore the isolated fixture only so the remaining positive lifecycle assertions can run.
 database.prepare("UPDATE media_rights SET expires_at = NULL WHERE media_sha256 = ?").run(igMediaHash);
+database.prepare("UPDATE media_rights SET expires_at = ? WHERE media_sha256 = ?")
+  .run("2000-01-01T00:00:00.000Z", igMediaHash);
+const expiredRightsPublish = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_created", phase: "publishing"
+}, "publisher");
+assert.equal(expiredRightsPublish.status, 409,
+  "an expired licence must block the final container_created-to-publishing transition");
+assert.equal(database.prepare("SELECT provider_phase FROM publication_attempts WHERE id = ?")
+  .get(igReservationJson.reservation_id).provider_phase, "container_created",
+  "a blocked final publish transition must preserve the container_created checkpoint");
+database.prepare("UPDATE media_rights SET expires_at = NULL WHERE media_sha256 = ?").run(igMediaHash);
+database.prepare("INSERT INTO publisher_circuit_breaker (id,is_open,updated_at) VALUES (1,1,?) ON CONFLICT(id) DO UPDATE SET is_open=1,updated_at=excluded.updated_at")
+  .run(new Date().toISOString());
+const circuitBlockedPublish = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_created", phase: "publishing"
+}, "publisher");
+assert.equal(circuitBlockedPublish.status, 423, "an open Meta circuit breaker must block the final publish transition");
+assert.equal(database.prepare("SELECT provider_phase FROM publication_attempts WHERE id = ?")
+  .get(igReservationJson.reservation_id).provider_phase, "container_created",
+  "a circuit-blocked publish transition must preserve the provider checkpoint");
+database.prepare("UPDATE publisher_circuit_breaker SET is_open=0,updated_at=? WHERE id=1")
+  .run(new Date().toISOString());
 assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "container_creating", phase: "container_created", provider_container_id: "different-container"
 }, "publisher")).status, 409);
