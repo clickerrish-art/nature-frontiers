@@ -439,6 +439,14 @@ const feedPublishingReplay = await call("/api/publication-attempts/" + feedReser
 }, "publisher");
 assert.equal(feedPublishingReplay.status, 409, "a Facebook feed-photo publish request must never be replayed automatically");
 assert.equal((await feedPublishingReplay.json()).error, "owner_reconciliation_required");
+assert.equal((await call("/api/publication-audit-events", "POST", {
+  event_type: "provider.response", reservation_id: feedReservationJson.reservation_id,
+  correlation_id: randomUUID(), http_status: 200, provider_object_id: "offline-facebook-post-123"
+}, "publisher")).status, 201);
+const feedAuditedState = await call("/api/content/facebook-feed-photo-001", "GET");
+const feedAuditedJson = await feedAuditedState.json();
+assert.equal(feedAuditedJson.attempts[0].provider_object_id, "offline-facebook-post-123",
+  "owner recovery must be able to retrieve the exact provider object ID persisted in the response audit");
 assert.equal((await call("/api/publication-attempts/" + feedReservationJson.reservation_id + "/reconcile", "POST", {
   outcome: "failed", error_code: "OFFLINE_TEST_NO_PROVIDER_CALL"
 }, "publisher")).status, 200);
