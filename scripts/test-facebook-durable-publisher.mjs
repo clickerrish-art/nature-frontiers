@@ -135,17 +135,19 @@ const input = {
   assert.equal(f.calls.includes("reserve"), false);
 }
 {
+  let postCalls = 0;
   const f = fixture({ fetchImpl: async (url, options = {}) => {
     if (options.method !== "POST" && String(url).includes("graph.facebook.com")) {
       return new Response(JSON.stringify({ id: "different-post-id" }), { status: 200 });
     }
     if (options.method !== "POST") return new Response(mediaBytes, { status: 200, headers: { "content-type": "image/jpeg" } });
+    postCalls += 1;
     return new Response(JSON.stringify({ id: "meta-photo-123", post_id: "meta-post-123" }), { status: 200 });
   } });
   await assert.rejects(() => executeFacebookPublication({ ...input, ...f }), /remote read-back could not verify/);
   assert.ok(f.calls.includes("reconcile:ambiguous"));
   assert.equal(f.calls.includes("reconcile:confirmed"), false);
-  assert.equal(f.calls.filter(call => call.includes("/photos")).length, 1,
+  assert.equal(postCalls, 1,
     "a failed remote read-back must never trigger a second provider create request");
 }
 {
