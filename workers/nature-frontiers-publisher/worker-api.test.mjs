@@ -388,7 +388,7 @@ assert.equal(reelVerified.status, 200);
 const reelVerifiedState = database.prepare("SELECT phase,video_id,media_sha256 FROM facebook_reel_progress WHERE reservation_id = ?").get(reservationJson.reservation_id);
 assert.deepEqual({ ...reelVerifiedState }, { phase: "verified", video_id: facebookContainerId, media_sha256: mediaHash });
 const reelWrongHash = await call(reelProgressPath, "POST", {
-  ...reelCheckpointPayload, media_sha256: "f".repeat(64), expected_phase: "verified", phase: "ambiguous"
+  ...reelCheckpointPayload, media_sha256: "f".repeat(64), expected_phase: "published_unverified", phase: "verified"
 }, "publisher");
 assert.equal(reelWrongHash.status, 409, "a checkpoint cannot be rebound to another media hash");
 
