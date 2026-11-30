@@ -5,12 +5,13 @@ import worker from "./worker.js";
 const assetBytes = Buffer.from("jpeg-bytes");
 const hash = createHash("sha256").update(assetBytes).digest("hex");
 const makeRequest = (path, method = "GET", init = {}) => new Request(`https://publisher.example${path}`, { method, ...init });
-const allTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker"];
+const allTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker", "facebook_reel_progress"];
 const schemaColumns = {
   content_items: ["caption_sha256"],
   approvals: ["caption_sha256"],
   review_evidence: ["caption_sha256"],
-  publication_attempts: ["caption_sha256", "media_sha256", "account_id", "provider_phase", "provider_container_id"]
+  publication_attempts: ["caption_sha256", "media_sha256", "account_id", "provider_phase", "provider_container_id"],
+  facebook_reel_progress: ["reservation_id", "video_id", "media_sha256", "phase"]
 };
 const env = {
   DB: { prepare: (sql) => ({ all: async () => {
