@@ -153,6 +153,15 @@ export function createDurablePublisherApi({
           ...(providerContainerId === undefined ? {} : { provider_container_id: providerContainerId }) }
       });
     },
+    updateFacebookReelProgress({ attemptId, expectedPhase, phase, pageId, videoId, mediaSha256 }) {
+      if (typeof attemptId !== "string" || !attemptId.trim()) throw new Error("A publication attempt ID is required.");
+      if (typeof pageId !== "string" || !pageId.trim() || typeof videoId !== "string" || !videoId.trim() ||
+          !/^[a-f0-9]{64}$/i.test(mediaSha256 || "")) throw new Error("Facebook Reel checkpoint identity and exact media hash are required.");
+      return request("publisher", "/api/facebook-reel-progress/" + encodeURIComponent(attemptId), {
+        method: "POST",
+        body: { expected_phase: expectedPhase, phase, page_id: pageId, video_id: videoId, media_sha256: mediaSha256.toLowerCase() }
+      });
+    },
     reconcilePublication({ attemptId, outcome, platformPostId, errorCode }) {
       if (typeof attemptId !== "string" || !attemptId.trim()) throw new Error("A publication attempt ID is required.");
       return request("publisher", "/api/publication-attempts/" + encodeURIComponent(attemptId) + "/reconcile", {
