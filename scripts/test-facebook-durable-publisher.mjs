@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { executeFacebookPublication } from "./facebook-durable-publisher.mjs";
+import { executeFacebookPublication, recoverFacebookPublication } from "./facebook-durable-publisher.mjs";
 import { createHash } from "node:crypto";
 
 const caption = "Approved exact Facebook photo caption";
@@ -148,4 +148,56 @@ const input = {
   assert.equal(f.calls.filter(call => call.includes("/photos")).length, 1,
     "a failed remote read-back must never trigger a second provider create request");
 }
-console.log("PASS: Facebook photo dispatch, remote read-back, read-back ambiguity hold, exact media SHA-256 binding, replay suppression, timeout ambiguity, provider rejection, rate-limit circuit opening, audit fail-closed, MIME rejection, unsupported Reel hold and exact-caption binding");
+{
+  const calls = [];
+  const ownerApi = {
+    async getContentAsOwner(contentId) {
+      calls.push("owner-content-read");
+      return { item: {
+        id: contentId, status: "held", media_sha256: mediaHash, caption_sha256: captionHash,
+        attempts: [{
+          id: "attempt-recovery-001", platform: "facebook", state: "ambiguous",
+          media_sha256: mediaHash, caption_sha256: captionHash, provider_object_id: "meta-post-123"
+        }]
+      } };
+    },
+    async reconcilePublicationAsOwner(event) {
+      calls.push("owner-reconcile:" + event.outcome);
+      assert.equal(event.attemptId, "attempt-recovery-001");
+      assert.equal(event.platformPostId, "meta-post-123");
+      return { state: "confirmed" };
+    }
+  };
+  const result = await recoverFacebookPublication({
+    ownerApi, graphVersion: "v27.0", accessToken: "owner-token",
+    contentId: "nf-content-001", reservationId: "attempt-recovery-001",
+    fetchImpl: async (url, options) => {
+      calls.push("remote-readback");
+      assert.equal(options.method, "GET");
+      assert.equal(options.headers.authorization, "Bearer owner-token");
+      assert.match(String(url), /meta-post-123/);
+      return new Response(JSON.stringify({ id: "meta-post-123", permalink_url: "https://www.facebook.com/123" }), { status: 200 });
+    }
+  });
+  assert.equal(result.state, "confirmed");
+  assert.equal(result.platform_post_id, "meta-post-123");
+  assert.deepEqual(calls, ["owner-content-read", "remote-readback", "owner-reconcile:confirmed"]);
+}
+{
+  let reconciled = false;
+  const ownerApi = {
+    async getContentAsOwner() { return { item: {
+      id: "nf-content-001", status: "held", media_sha256: mediaHash, caption_sha256: captionHash,
+      attempts: [{ id: "attempt-recovery-001", platform: "facebook", state: "ambiguous",
+        media_sha256: mediaHash, caption_sha256: captionHash, provider_object_id: "meta-post-123" }]
+    } }; },
+    async reconcilePublicationAsOwner() { reconciled = true; }
+  };
+  await assert.rejects(() => recoverFacebookPublication({
+    ownerApi, graphVersion: "v27.0", accessToken: "owner-token",
+    contentId: "nf-content-001", reservationId: "attempt-recovery-001",
+    fetchImpl: async () => new Response(JSON.stringify({ id: "different-post" }), { status: 200 })
+  }), /did not match/);
+  assert.equal(reconciled, false, "a mismatched read-back must leave the attempt held for owner investigation");
+}
+console.log("PASS: Facebook photo dispatch, remote read-back, owner-only ambiguous recovery, read-back mismatch hold, exact media SHA-256 binding, replay suppression, timeout ambiguity, provider rejection, rate-limit circuit opening, audit fail-closed, MIME rejection, unsupported Reel hold and exact-caption binding");
