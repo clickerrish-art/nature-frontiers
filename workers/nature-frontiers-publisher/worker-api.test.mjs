@@ -386,7 +386,7 @@ const reelVerified = await call(reelProgressPath, "POST", {
 }, "publisher");
 assert.equal(reelVerified.status, 200);
 const reelVerifiedState = database.prepare("SELECT phase,video_id,media_sha256 FROM facebook_reel_progress WHERE reservation_id = ?").get(reservationJson.reservation_id);
-assert.deepEqual(reelVerifiedState, { phase: "verified", video_id: facebookContainerId, media_sha256: mediaHash });
+assert.deepEqual({ ...reelVerifiedState }, { phase: "verified", video_id: facebookContainerId, media_sha256: mediaHash });
 const reelWrongHash = await call(reelProgressPath, "POST", {
   ...reelCheckpointPayload, media_sha256: "f".repeat(64), expected_phase: "verified", phase: "ambiguous"
 }, "publisher");
