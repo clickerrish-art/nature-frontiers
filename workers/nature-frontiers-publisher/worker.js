@@ -236,6 +236,7 @@ function requiredApiRoles(parts, method) {
   if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "open" && method === "POST") return ["publisher"];
   if (parts.length === 4 && parts[1] === "meta" && parts[2] === "circuit-breaker" && parts[3] === "reset" && method === "POST") return ["owner"];
   if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "progress" && method === "POST") return ["publisher"];
+  if (parts.length === 3 && parts[1] === "facebook-reel-progress" && method === "POST") return ["publisher"];
   if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "reconcile" && method === "POST") return ["publisher", "owner"];
   return [];
 }
@@ -821,6 +822,66 @@ async function handlePublisherApi(request, env) {
         provider_container_id: containerId ?? attempt.provider_container_id ?? null });
     }
 
+    if (parts.length === 3 && parts[1] === "facebook-reel-progress" && method === "POST") {
+      const attemptId = parts[2];
+      const expectedPhase = body.expected_phase;
+      const phase = body.phase;
+      const pageId = body.page_id;
+      const videoId = body.video_id;
+      const mediaHash = typeof body.media_sha256 === "string" ? body.media_sha256.toLowerCase() : "";
+      const transitions = {
+        upload_pending: "session_created",
+        uploaded: "upload_pending",
+        finish_pending: "uploaded",
+        published_unverified: "finish_pending",
+        verified: "published_unverified"
+      };
+      if (!API_ID.test(attemptId) || !/^[a-f0-9]{64}$/.test(mediaHash) ||
+          typeof pageId !== "string" || !API_ID.test(pageId) ||
+          typeof videoId !== "string" || !/^[A-Za-z0-9_.:-]{1,256}$/.test(videoId) ||
+          transitions[phase] !== expectedPhase) {
+        return json({ ok: false, error: "invalid_facebook_reel_checkpoint" }, 400);
+      }
+      const attempt = await apiFirst(env,
+        "SELECT p.id,p.content_id,p.platform,p.state,p.provider_phase,p.provider_container_id,p.account_id,p.media_sha256,c.content_type,c.media_sha256 AS content_media_sha256,c.status FROM publication_attempts p JOIN content_items c ON c.id = p.content_id WHERE p.id = ?",
+        [attemptId]);
+      if (!attempt) return json({ ok: false, error: "publication_attempt_not_found" }, 404);
+      if (attempt.platform !== "facebook" || attempt.state !== "reserved" ||
+          attempt.provider_phase !== "publishing" || attempt.provider_container_id !== videoId ||
+          attempt.account_id !== pageId || attempt.media_sha256 !== mediaHash ||
+          attempt.content_media_sha256 !== mediaHash || attempt.content_type !== "reel" ||
+          attempt.status !== "publishing") {
+        return json({ ok: false, error: "facebook_reel_checkpoint_binding_conflict" }, 409);
+      }
+      const target = await apiFirst(env,
+        "SELECT account_id,status FROM content_targets WHERE content_id = ? AND platform = 'facebook'",
+        [attempt.content_id]);
+      if (!target || target.account_id !== pageId || target.status !== "publishing") {
+        return json({ ok: false, error: "facebook_reel_target_not_publishing" }, 409);
+      }
+      const circuit = await apiFirst(env, "SELECT is_open FROM publisher_circuit_breaker WHERE id = 1");
+      if (!circuit || circuit.is_open !== 0) return json({ ok: false, error: "meta_circuit_breaker_open_or_missing" }, 423);
+
+      let updateSql, updateParams;
+      if (phase === "upload_pending") {
+        updateSql = "INSERT INTO facebook_reel_progress (reservation_id,content_id,page_id,video_id,media_sha256,phase,created_at,updated_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM publication_attempts p JOIN content_items c ON c.id=p.content_id WHERE p.id=? AND p.platform='facebook' AND p.state='reserved' AND p.provider_phase='publishing' AND p.provider_container_id=? AND p.account_id=? AND p.media_sha256=? AND c.content_type='reel' AND c.status='publishing' AND c.media_sha256=?)";
+        updateParams = [attemptId,attempt.content_id,pageId,videoId,mediaHash,phase,timestamp,timestamp,attemptId,videoId,pageId,mediaHash,mediaHash];
+      } else {
+        updateSql = "UPDATE facebook_reel_progress SET phase=?,updated_at=? WHERE reservation_id=? AND content_id=? AND page_id=? AND video_id=? AND media_sha256=? AND phase=? AND EXISTS (SELECT 1 FROM publication_attempts p WHERE p.id=? AND p.state='reserved' AND p.platform='facebook' AND p.provider_phase='publishing')";
+        updateParams = [phase,timestamp,attemptId,attempt.content_id,pageId,videoId,mediaHash,expectedPhase,attemptId];
+      }
+      const results = await apiBatch(env, [
+        apiStatement(env, updateSql, updateParams),
+        apiStatement(env, "INSERT INTO audit_events (id,event_type,content_id,actor,details_json,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1",
+          [crypto.randomUUID(), "publication.facebook_reel." + phase, attempt.content_id, principal.actor,
+            JSON.stringify({ reservation_id: attemptId, page_id: pageId, video_id: videoId, media_sha256: mediaHash, phase }), timestamp])
+      ]);
+      if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1) {
+        return json({ ok: false, error: "facebook_reel_checkpoint_state_conflict" }, 409);
+      }
+      return json({ ok: true, reservation_id: attemptId, phase, video_id: videoId, media_sha256: mediaHash });
+    }
+
     if (parts.length === 4 && parts[1] === "publication-attempts" && parts[3] === "reconcile" && method === "POST") {
       const attemptId = parts[2];
       if (!API_ID.test(attemptId) || !["confirmed", "ambiguous", "failed"].includes(body.outcome)) {
@@ -872,14 +933,14 @@ export default {
     if (url.pathname === "/health") {
       if (request.method !== "GET") return json({ ok: false, error: "method_not_allowed" }, 405);
       try {
-        const requiredTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker"];
+        const requiredTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker", "facebook_reel_progress"];
         const requiredColumns = {
           content_items: ["caption_sha256"],
           approvals: ["caption_sha256"],
           review_evidence: ["caption_sha256"],
           publication_attempts: ["caption_sha256", "media_sha256", "account_id", "provider_phase", "provider_container_id"]
         };
-        const tableRows = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('content_items','approvals','audit_events','content_targets','media_rights','media_evidence','review_evidence','publication_attempts','meta_webhook_events','publisher_provider_audit','publisher_circuit_breaker')").all();
+        const tableRows = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('content_items','approvals','audit_events','content_targets','media_rights','media_evidence','review_evidence','publication_attempts','meta_webhook_events','publisher_provider_audit','publisher_circuit_breaker','facebook_reel_progress')").all();
         const foundTables = new Set((tableRows?.results || []).map((row) => row.name));
         let schemaReady = requiredTables.every((name) => foundTables.has(name));
         if (schemaReady) {
