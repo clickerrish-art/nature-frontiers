@@ -68,7 +68,8 @@ try {
     "0005_exact_caption_publication_binding.sql",
     "0006_provider_audit_and_circuit_breaker.sql",
     "0007_instagram_provider_progress.sql",
-    "0008_seed_meta_circuit_breaker_fail_closed.sql"
+    "0008_seed_meta_circuit_breaker_fail_closed.sql",
+    "0009_facebook_reel_checkpoints.sql"
   ];
   const pending = run(["d1", "migrations", "list", DATABASE, "--local",
     "--config", CONFIG, "--persist-to", persist]);
@@ -131,7 +132,7 @@ try {
   console.log(JSON.stringify({
     result: "PASS",
     database: "Wrangler local SQLite only",
-    migrationSet: 8,
+    migrationSet: 9,
     migrationLedger: "PASS",
     workerHealth: "PASS",
     requiredSchema: "PASS",
