@@ -403,3 +403,37 @@ Initial source observations requiring full route/adapter/test tracing:
 ### Next exact action
 
 Continue Gate 2 without editing: inspect the Worker API routes and D1 SQL for reservation creation, approval/rights revalidation, provider progress, reconciliation, owner recovery/release and append-only audit; search all active runtime imports/call sites for GitHub JSON state stores and circuit-breaker JSON. Map each required guarantee to an existing exact-head test or a concrete missing regression. Only then make the smallest proven correction.
+
+
+## 2026-11-30 — exact-head expired-rights checkpoint regression verified
+
+### Repository, PR and source identity
+- Repository: `clickerrish-art/nature-frontiers`.
+- Branch: `codex/nf-durable-publisher-api`.
+- Source commit SHA: `45859229cfc14a8c3fda7eb609b48e5b7bbac54f`.
+- Workflow run: [46319599728](https://github.com/clickerrish-art/nature-frontiers/actions/runs/46319599728).
+- Job: `worker-and-platform-safety`, job ID `141524388094`.
+- Checkout SHA: `d83d6e9c9c6e72024ce72d1251ea7f90715dc469`, the PR merge checkout combining source SHA `45859229cfc14a8c3fda7eb609b48e5b7bbac54f` with base SHA `dec6a1075c01b5b20a87f47cfec130c4a972123e`.
+- PR #30 rechecked: OPEN, DRAFT, UNMERGED; head remains `45859229cfc14a8c3fda7eb609b48e5b7bbac54f`. No main-branch change or merge.
+
+### Workflow result
+- Job conclusion: SUCCESS.
+- Required steps 1–22: all completed successfully; no skipped steps in this sequence.
+- Step 16 — SQLite-backed content, rights, approvals and durable reservation API: SUCCESS.
+- The exact checked-out test source `workers/nature-frontiers-publisher/worker-api.test.mjs` contains the regression at lines 412–421:
+  - It first persists the Instagram provider checkpoint `container_created` with the container ID.
+  - It then expires the rights record and replays the same reservation.
+  - Assertion: replay response status is HTTP 409.
+  - Assertion: the persisted `provider_phase` remains `container_created`; the blocked resume does not advance or erase the durable checkpoint.
+- Step 16 completed successfully in this job. The job log's emitted suite summary is `PASS: authenticated D1 content, rights, exact-hash approval, fail-closed reservation, target identity, idempotency, ambiguous reconciliation and audit persistence`. The test source confirms both exact assertions above; the suite did not emit their individual assertion lines.
+- Test execution is isolated SQLite/local test infrastructure. This is not live Meta or remote D1 evidence.
+
+### Gate result and safety
+- Expired-rights-after-container-checkpoint regression: PASS on source SHA `45859229cfc14a8c3fda7eb609b48e5b7bbac54f`, exercised by successful step 16 on checkout `d83d6e9c9c6e72024ce72d1251ea7f90715dc469`.
+- Rights are revalidated before an idempotent resume; expired rights return 409 while preserving the durable provider checkpoint.
+- No live Meta request, publishing, deployment, remote D1/R2 access or mutation occurred.
+- Existing safe defaults remain required: `publishingEnabled=false`, `dryRun=true`, `FACEBOOK_PUBLISH_ENABLED=NO`, `emergencyStop=true`, `campaignId=null`, `commercial=false`, `disclosureRequired=false`.
+
+### Gate 2 — next work remains INCOMPLETE
+Continue the integrated publisher state audit from the first unverified item. Trace the active Facebook and Instagram executors through shared D1 reservation/progress/reconciliation routes and SQL. Confirm runtime imports/call sites, legacy GitHub JSON state reachability, rights/approval revalidation, exact target/content/hash binding, audit failure behavior, D1 outage behavior, ambiguous provider outcomes and restart recovery. Add only missing regression coverage and the smallest proven safe correction. Do not repeat already-passing workflow steps unless a relevant change invalidates this evidence.
+
