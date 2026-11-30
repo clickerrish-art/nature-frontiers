@@ -43,7 +43,7 @@ export async function executeFacebookPublication({
       typeof api.getCircuitBreaker !== "function" || typeof api.openCircuitBreaker !== "function") {
     throw new Error("Complete durable publisher API lifecycle is required.");
   }
-  if (!/^v\\d+\\.\\d+$/.test(graphVersion || "") || !pageId || !accessToken || !contentId || !message) {
+  if (!/^v\d+\.\d+$/.test(graphVersion || "") || !pageId || !accessToken || !contentId || !message) {
     throw new Error("Facebook provider configuration and approved durable content are required.");
   }
   const content = await api.getContent(contentId);
@@ -60,7 +60,7 @@ export async function executeFacebookPublication({
   const media = await loadApprovedFacebookPhoto({ fetchImpl, item });
   const correlationId = randomUUID();
   const requestHash = sha256(Buffer.concat([
-    Buffer.from(item.caption_sha256, "utf8"), Buffer.from("\\n"), Buffer.from(item.media_sha256, "utf8")
+    Buffer.from(item.caption_sha256, "utf8"), Buffer.from("\n"), Buffer.from(item.media_sha256, "utf8")
   ]));
   const reservation = await api.reservePublication({
     contentId, platform: "facebook", accountId: pageId, idempotencyKey,
