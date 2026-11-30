@@ -437,3 +437,96 @@ Continue Gate 2 without editing: inspect the Worker API routes and D1 SQL for re
 ### Gate 2 — next work remains INCOMPLETE
 Continue the integrated publisher state audit from the first unverified item. Trace the active Facebook and Instagram executors through shared D1 reservation/progress/reconciliation routes and SQL. Confirm runtime imports/call sites, legacy GitHub JSON state reachability, rights/approval revalidation, exact target/content/hash binding, audit failure behavior, D1 outage behavior, ambiguous provider outcomes and restart recovery. Add only missing regression coverage and the smallest proven safe correction. Do not repeat already-passing workflow steps unless a relevant change invalidates this evidence.
 
+
+
+## 2026-11-30 — Gate 2 integrated publisher state audit PASS; transition to Facebook media dispatch
+
+This entry supersedes the preceding Gate 2 "INCOMPLETE; source inspection underway" pointer. Historical entries are retained.
+
+### Gate identity and status
+
+- Gate ID: **2 — integrated durable publisher state audit**.
+- Requirement: prove the active Facebook and Instagram publishing call paths use the shared D1 reservation/progress/reconciliation API; verify rights/approval/hash/target binding, idempotency, provider phase checkpoints, audit failure handling, D1 failure behavior, circuit-breaker fail-closed behavior and owner-only ambiguous recovery.
+- Status: **PASS — offline implementation and exact-head CI evidence**.
+- Repository: `clickerrish-art/nature-frontiers`.
+- Branch: `codex/nf-durable-publisher-api`.
+- Exact source commit SHA: `22105e708326956ed8b25c76460c6c9c9b3a534b`.
+- PR #30: OPEN, DRAFT, UNMERGED; base `codex/instagram-unified-login-setup`.
+- PR merge checkout SHA: `3e8c5b752fe8d8adafe1c68a0a2ec2f4e6c5194b`, merging source `22105e708326956ed8b25c76460c6c9c9b3a534b` into base `dec6a1075c01b5b20a87f47cfec130c4a972123e`.
+- No main-branch change, merge, rebase, reset, force-push, deployment, remote D1/R2 mutation, Cron activation or live Meta publishing.
+
+### Root causes and corrective commits
+
+1. **Final Instagram publish transition lacked fresh authorization checks.**
+   - Root cause: the Worker accepted `container_created → publishing` after checking the expected phase and container lock, but did not revalidate current rights, media provenance, review evidence, exact approval/content hashes, configured account identity or circuit-breaker state immediately before the provider publish call.
+   - Correction: commit `46d1759fc5ccefe37fc156daea4fcc1087b94b03` revalidates these records and adds conditional D1 predicates for exact content/approval/evidence/target binding, unexpired rights and closed circuit state. A denied transition returns 409/423 and preserves the existing provider checkpoint.
+   - Regression coverage: `worker-api.test.mjs` asserts expired rights return HTTP 409 and preserve `provider_phase=container_created`; open circuit returns HTTP 423 and preserves the checkpoint. `scripts/test-instagram-campaign.mjs` asserts a denied final durable checkpoint prevents the Meta publish method from being called and leaves local state at `container_created`.
+
+2. **A repeated publishing-phase progress request returned idempotent success.**
+   - Root cause: a replay for an already-persisted `publishing` phase could receive HTTP 200 even though the prior provider outcome may be uncertain.
+   - Correction: commit `29a118f2899de1da8ce674586e2aa1ec16adb9a5` returns HTTP 409 `owner_reconciliation_required` for an already-persisted publishing phase. It does not authorize automatic replay or erase the persisted phase.
+   - Regression coverage: `worker-api.test.mjs` asserts the repeated publishing-phase request returns 409, the error is `owner_reconciliation_required`, and the checkpoint remains `publishing`.
+
+3. **A missing D1 circuit-breaker row was treated as closed.**
+   - Root cause: nullable lookup logic interpreted a missing `publisher_circuit_breaker` row as `open=false`, allowing reservations to proceed without explicit safety state.
+   - Correction: commit `22105e708326956ed8b25c76460c6c9c9b3a534b` adds migration `0008_seed_meta_circuit_breaker_fail_closed.sql`, which inserts an open row only when state is missing and preserves an existing owner-reviewed row. The status endpoint reports missing state as open; reservation and final-publish checks reject missing or open state; the final D1 update requires an explicitly closed row.
+   - Regression coverage: `migration-schema.test.mjs` and `worker-api.test.mjs` assert the default seeded state is open; missing state blocks reservation and final publish; open state blocks final publish; publisher open plus owner-confirmed reset restores the offline test fixture; blocked transitions preserve the provider checkpoint. `local-d1.integration.mjs` now validates migration set 8.
+
+### Active adapter and recovery audit
+
+- Facebook's active entry point uses `executeFacebookPublication` and the shared D1 durable publisher API. Its executor blocks idempotent reservation replays, binds exact content/caption/media hashes and Page target, records provider audit events and sends uncertain outcomes to reconciliation. No active GitHub-JSON reservation/attempt fallback was found in the inspected Facebook entry point.
+- Instagram's active entry point uses `createDurableInstagramStateStore` and the shared D1 API. The legacy GitHub JSON state-store function remains defined for compatibility/tests but is not imported by the inspected active publishing entry point. The local JSON circuit-breaker file is an additional conservative stop, not a D1 fallback.
+- Instagram recovery phase ordering was checked against `instagram-publisher.mjs`: `container_creating` is persisted before the remote container-create mutation; an interrupted `container_creating` attempt is not automatically retried; only a confirmed `container_created` checkpoint resumes by reusing the stored container ID; `publishing` is not automatically replayed and requires owner reconciliation.
+- Facebook and Instagram D1 reservation/reconciliation paths fail closed on audit or persistence errors; no GitHub JSON state fallback is used to authorize publication when D1 is unavailable.
+- The expired-rights checkpoint replay regression from run `46319599728` remains historical evidence on source `45859229cfc14a8c3fda7eb609b48e5b7bbac54f`; the new final-transition, publishing-replay and circuit-breaker regressions are independently covered on the exact source SHA above.
+
+### Exact-head workflow evidence
+
+All four workflows below are associated with exact source SHA `22105e708326956ed8b25c76460c6c9c9b3a534b`. All PR jobs checked out merge SHA `3e8c5b752fe8d8adafe1c68a0a2ec2f4e6c5194b`.
+
+| Workflow / run | Job | Status | Executed evidence |
+|---|---:|---|---|
+| Worker validation — run `46409410261` | `worker-and-platform-safety`, job `141816079797` | PASS | Steps 1–22 all SUCCESS; no skipped steps in the required Worker sequence. |
+| Meta OAuth scope-isolation — run `46409410656` | `meta-oauth`, job `141816079783` | PASS | Syntax and mocked OAuth/read-only Graph GET scope-isolation tests passed; no live publish request. |
+| Offline media handoff — run `46409410382` | `Exact-hash media handoff (offline)`, job `141816078769` | PASS | Step 4 PASS; all four Facebook/Instagram feed/Reel preparation combinations passed with `providerMutation=false`; dispatch route remains 404. |
+| Gated publishing — run `46409410649` | `safety-tests`, job `141816080205` | PASS | Steps 1–18 SUCCESS, including mocked platform API, campaign, circuit-breaker, webhook, rights and fail-closed controls. |
+
+Worker job evidence:
+- Step 12 — exact-source durable lifecycle against disposable local D1: PASS. The log reports 19 migration hashes, migration failure atomicity/replay, health, concurrency, rollback/recovery, expiry boundaries, restart persistence, full PNG/JPEG/H.264 MP4 decode and four-format adapter preparation. All media cases reported `providerMutation=false`; corrupt media was rejected; missing private media returned 404; mismatched hash returned 409.
+- Step 13 — publisher API migration schema and failed-upgrade rollback: PASS, including migration order and atomic rollback.
+- Step 14 — publisher API against disposable Wrangler local D1: PASS; migration set 8, local migration ledger, health and required schema verified.
+- Step 15 — health, media and signed Meta webhook routes: PASS.
+- Step 16 — SQLite-backed content, rights, approvals and durable reservation API: PASS; this includes the new expired-rights, publishing replay, missing/open circuit and owner-reset assertions.
+- Step 17 — Meta webhook verifier: PASS.
+- Step 18 — Instagram API/campaign gates: PASS; API client 11/11 and campaign/safety 43/43. The new denied-final-checkpoint test confirms no Meta publish call after a rejected D1 checkpoint.
+- Step 19 — Instagram media/readiness: PASS; media preflight 5/5 and read-only readiness 5/5. Meta calls were mocked; no publish endpoint called.
+- Step 20 — cross-platform prepublish gate: PASS, 12/12.
+- Step 21 — fail-closed publishing controls: PASS; emergency stop, feature-branch, account and safety assertions passed.
+- Step 22 — credential exposure guard: PASS; log confirms no publisher or Meta credentials exposed to the Worker CI job.
+- Failed steps: none in the required Worker sequence.
+- Skipped steps: none in the required Worker sequence.
+
+Gated workflow distinctions:
+- Facebook offline durable publisher contract: PASS, job `141816231186`, step 4.
+- Live Facebook Page adapter: SKIPPED, job `141816231186`, step 5.
+- Instagram offline durable publisher contract: PASS, job `141816304697`, step 4.
+- Live Instagram publisher: SKIPPED, job `141816304697`, step 5.
+- Unified Login SUAT: SKIPPED, job `141816231012`, step 5.
+- These live/SUAT skips are not converted to PASS.
+
+### Safety impact and remaining work
+
+- Publishing remains disabled, dry-run remains enabled and emergency stop remains active. The D1 circuit breaker now also starts open when missing and requires an owner-confirmed reset.
+- No live Facebook/Instagram publishing request, deployment, remote D1/R2 access or mutation occurred. Provider API tests were mocked; media handoff used disposable local D1 and reported no provider mutation.
+- **Gate 2 status: PASS — offline source and exact-head verification only.** This does not establish live Meta behavior or production readiness.
+- **Next Gate 3 / Facebook media dispatch: INCOMPLETE.** The active Facebook durable executor currently submits a caption to Page `/feed`; it does not attach the verified image/video. The separate private-R2 media handoff prepares Facebook feed images and Reels but intentionally returns `PREPARED_NOT_DISPATCHED` and its dispatch route returns 404. Implement and test the Facebook media dispatch/read-back/recovery path offline with mocked provider transport; do not send a live Graph API publish request.
+- Instagram live container creation/publish/read-back remains NOT TESTED live; offline client/provider contracts are MOCKED.
+- Scheduling/orchestration, dashboard/browser end-to-end acceptance, backup/restore and full operational alerting/runbooks remain NOT TESTED or INCOMPLETE.
+- Cloudflare staging/production deployment and remote migration application remain BLOCKED by the current no-remote-mutation rule.
+- Live Meta Page/Instagram identity, permissions, token health and provider publishing remain NOT TESTED or BLOCKED pending separate owner authorization.
+- PR #30 must remain OPEN, DRAFT and UNMERGED. Never modify `main`, rewrite history, deploy or use paid services.
+
+### Next exact action
+
+Proceed to Facebook media preparation and dispatch integration. Trace the existing private-R2 prepared-media contract, exact-hash/rights receipt, Facebook Page image/video/Reel endpoint requirements and the durable publisher audit/reconciliation contract. Implement the smallest offline-only dispatch adapter with an injected/mock provider transport, read-back confirmation, duplicate suppression and ambiguous-outcome owner recovery. Keep every live Facebook API request disabled and skipped. Do not repeat the completed Gate 2 audit or its passing tests unless a relevant source change invalidates their evidence.
+
