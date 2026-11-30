@@ -741,7 +741,7 @@ assert.equal(revokedReservation.status, 409, "revoked rights must prevent a new 
 const list = await call("/api/content", "GET");
 assert.equal(list.status, 200);
 const listJson = await list.json();
-assert.equal(listJson.items.length, 5);
+assert.equal(listJson.items.length, 6);
 
 const counts = database.prepare("SELECT event_type, COUNT(*) AS count FROM audit_events GROUP BY event_type ORDER BY event_type").all();
 assert.ok(counts.some((row) => row.event_type === "publication.confirmed" && row.count === 2), "Facebook and Instagram confirmations must each be audited exactly once");
