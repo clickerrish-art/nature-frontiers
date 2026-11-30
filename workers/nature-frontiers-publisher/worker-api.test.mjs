@@ -398,11 +398,14 @@ assert.equal((await call("/api/content/long-caption-001/media-evidence", "PUT", 
   media_sha256: feedMediaHash, media_origin: "licensed_stock", stock_footage_used: true,
   synthetic_visuals: false, ai_generated_video: false, source_creator: "Creator",
   license_name: "Pexels License", license_evidence_url: "https://www.pexels.com/license/",
-  provenance_review_passed: true, on_screen_disclosure_text: "Licensed stock image — illustrative.",
+  provenance_review_passed: true, provenance_reviewer: "forged-body-reviewer",
+  provenance_reviewed_at: "2026-11-21T05:05:00.000Z",
+  on_screen_disclosure_text: "Licensed stock image — illustrative.",
   on_screen_disclosure_media_sha256: feedMediaHash, caption_attribution: "Image: Creator via Pexels."
 }, "reviewer")).status, 200);
 const feedReviewBody = {
   content_sha256: feedMediaHash, caption_sha256: feedCaptionHash,
+  reviewer: "forged-body-reviewer", reviewed_at: "2026-11-21T05:10:00.000Z",
   human_review_confirmed: true, content_accuracy_confirmed: true, wildlife_welfare_confirmed: true,
   non_graphic_review_passed: true, media_integrity_review_passed: true, media_technical_review_passed: true,
   watermark_scan_passed: true, media_accessibility_confirmed: true,
@@ -411,7 +414,8 @@ const feedReviewBody = {
 assert.equal((await call("/api/content/long-caption-001/review-evidence", "PUT", feedReviewBody, "reviewer")).status, 200);
 assert.equal((await call("/api/content/long-caption-001/submit-review", "POST", {})).status, 200);
 assert.equal((await call("/api/content/long-caption-001/approval", "POST", {
-  decision: "approved", content_sha256: feedMediaHash, caption_sha256: feedCaptionHash
+  decision: "approved", reviewer: "forged-body-reviewer",
+  content_sha256: feedMediaHash, caption_sha256: feedCaptionHash
 }, "reviewer")).status, 200);
 const feedReservation = await call("/api/publication-reservations", "POST", {
   content_id: "long-caption-001", platform: "facebook", account_id: "1431329126735709",
@@ -733,7 +737,7 @@ assert.equal(listJson.items.length, 5);
 
 const counts = database.prepare("SELECT event_type, COUNT(*) AS count FROM audit_events GROUP BY event_type ORDER BY event_type").all();
 assert.ok(counts.some((row) => row.event_type === "publication.confirmed" && row.count === 2), "Facebook and Instagram confirmations must each be audited exactly once");
-assert.equal(database.prepare("SELECT COUNT(*) AS count FROM publication_attempts").get().count, 2);
+assert.equal(database.prepare("SELECT COUNT(*) AS count FROM publication_attempts").get().count, 3);
 assert.equal(database.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE event_type = 'content.edited'").get().count, 1);
 
 console.log("PASS: authenticated D1 content, rights, exact-hash approval, fail-closed reservation, target identity, idempotency, ambiguous reconciliation and audit persistence");
