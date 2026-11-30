@@ -34,6 +34,58 @@ async function loadApprovedFacebookPhoto({ fetchImpl, item }) {
   return { bytes, mimeType };
 }
 
+async function readBackFacebookPost({ fetchImpl, graphVersion, accessToken, postId }) {
+  const verifyUrl = new URL(`https://graph.facebook.com/${graphVersion}/${encodeURIComponent(postId)}`);
+  verifyUrl.searchParams.set("fields", "id,created_time,permalink_url");
+  const response = await fetchImpl(verifyUrl.href, {
+    method: "GET",
+    headers: { authorization: "Bearer " + accessToken, accept: "application/json" },
+    redirect: "error"
+  });
+  if (!response.ok) throw new Error(`Facebook read-back failed (HTTP ${response.status}).`);
+  const verified = await response.json();
+  if (!verified || verified.id !== postId) throw new Error("Facebook remote post ID did not match the audited provider response.");
+  return verified;
+}
+
+/**
+ * Owner-only recovery for an ambiguous Facebook photo result. It performs a
+ * read-only Graph lookup using the provider ID already persisted in the
+ * provider-response audit, then asks the owner-scoped D1 API to reconcile.
+ * It never creates or retries a provider post.
+ */
+export async function recoverFacebookPublication({
+  ownerApi, fetchImpl = fetch, graphVersion, accessToken, contentId, reservationId
+}) {
+  if (!ownerApi || typeof ownerApi.getContentAsOwner !== "function" ||
+      typeof ownerApi.reconcilePublicationAsOwner !== "function") {
+    throw new Error("A separately authenticated owner API is required for Facebook recovery.");
+  }
+  if (!/^v\\d+\\.\\d+$/.test(graphVersion || "") || !accessToken || !contentId || !reservationId) {
+    throw new Error("Facebook recovery requires the configured Graph version, Page token, content and reservation IDs.");
+  }
+  const response = await ownerApi.getContentAsOwner(contentId);
+  const item = response?.item;
+  const attempt = item?.attempts?.find((entry) => entry.id === reservationId);
+  if (!item || item.id !== contentId || item.status !== "held" || !attempt ||
+      attempt.platform !== "facebook" || attempt.state !== "ambiguous" ||
+      !/^[a-f0-9]{64}$/i.test(attempt.media_sha256 || "") ||
+      attempt.media_sha256 !== item.media_sha256 || attempt.caption_sha256 !== item.caption_sha256 ||
+      typeof attempt.provider_object_id !== "string" || !attempt.provider_object_id.trim()) {
+    throw new Error("No exact ambiguous Facebook attempt with an audited provider post ID is eligible for owner read-back recovery.");
+  }
+  const verified = await readBackFacebookPost({
+    fetchImpl, graphVersion, accessToken, postId: attempt.provider_object_id
+  });
+  const result = await ownerApi.reconcilePublicationAsOwner({
+    attemptId: reservationId, outcome: "confirmed", platformPostId: attempt.provider_object_id
+  });
+  return {
+    ...result, reservation_id: reservationId, platform_post_id: attempt.provider_object_id,
+    permalink_url: typeof verified.permalink_url === "string" ? verified.permalink_url : undefined
+  };
+}
+
 export async function executeFacebookPublication({
   api, fetchImpl = fetch, graphVersion, pageId, accessToken, contentId, message,
   idempotencyKey, shouldOpenCircuit = () => false, now = () => new Date().toISOString()
@@ -122,15 +174,8 @@ export async function executeFacebookPublication({
   if (response.ok && providerId) {
     let readBack;
     try {
-      const verifyUrl = new URL(`https://graph.facebook.com/${graphVersion}/${encodeURIComponent(providerId)}`);
-      verifyUrl.searchParams.set("fields", "id,created_time,permalink_url");
-      readBack = await fetchImpl(verifyUrl.href, {
-        method: "GET",
-        headers: { authorization: "Bearer " + accessToken, accept: "application/json" },
-        redirect: "error"
-      });
-      const verified = readBack.ok ? await readBack.json() : null;
-      if (!verified || verified.id !== providerId) throw new Error("remote_post_readback_mismatch");
+      readBack = await readBackFacebookPost({ fetchImpl, graphVersion, accessToken, postId: providerId });
+      const verified = readBack;
       const result = await api.reconcilePublication({ attemptId, outcome: "confirmed", platformPostId: providerId });
       return {
         ...result, reservation_id: attemptId, platform_post_id: providerId,
