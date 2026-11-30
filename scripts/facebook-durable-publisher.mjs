@@ -61,7 +61,7 @@ export async function recoverFacebookPublication({
       typeof ownerApi.reconcilePublicationAsOwner !== "function") {
     throw new Error("A separately authenticated owner API is required for Facebook recovery.");
   }
-  if (!/^v\\d+\\.\\d+$/.test(graphVersion || "") || !accessToken || !contentId || !reservationId) {
+  if (!/^v\d+\.\d+$/.test(graphVersion || "") || !accessToken || !contentId || !reservationId) {
     throw new Error("Facebook recovery requires the configured Graph version, Page token, content and reservation IDs.");
   }
   const response = await ownerApi.getContentAsOwner(contentId);
