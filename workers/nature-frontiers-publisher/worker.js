@@ -264,7 +264,7 @@ function validMediaEvidence(record, caption, mediaHash) {
   if (record.media_origin === "licensed_stock") {
     return record.stock_footage_used === 1 && !!record.source_creator && !!record.license_name &&
       !!record.license_evidence_url && safePublicHttps(record.license_evidence_url) &&
-      typeof record.on_screen_disclosure_text === "string" && /licensed stock footage/i.test(record.on_screen_disclosure_text) &&
+      typeof record.on_screen_disclosure_text === "string" && /licensed stock (?:footage|image|photo)/i.test(record.on_screen_disclosure_text) &&
       record.on_screen_disclosure_media_sha256 === mediaHash &&
       !!record.caption_attribution && caption.includes(record.caption_attribution);
   }
@@ -467,7 +467,7 @@ async function handlePublisherApi(request, env) {
           typeof body.source_creator !== "string" || !body.source_creator.trim() ||
           typeof body.license_name !== "string" || !body.license_name.trim() ||
           !safePublicHttps(body.license_evidence_url) ||
-          typeof body.on_screen_disclosure_text !== "string" || !/licensed stock footage/i.test(body.on_screen_disclosure_text) ||
+          typeof body.on_screen_disclosure_text !== "string" || !/licensed stock (?:footage|image|photo)/i.test(body.on_screen_disclosure_text) ||
           body.on_screen_disclosure_media_sha256 !== mediaHash ||
           typeof body.caption_attribution !== "string" || !body.caption_attribution.trim() || !item.caption.includes(body.caption_attribution))) {
         return json({ ok: false, error: "licensed_stock_source_license_provenance_or_disclosure_incomplete" }, 400);

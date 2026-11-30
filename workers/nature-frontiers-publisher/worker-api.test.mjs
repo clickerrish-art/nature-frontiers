@@ -387,14 +387,19 @@ const conflictingConfirmation = await call("/api/publication-attempts/" + reserv
 }, "owner");
 assert.equal(conflictingConfirmation.status, 409);
 
-const feedMediaHash = "e".repeat(64);
-const feedCaption = longCaption;
-const feedCaptionHash = longCaptionHash;
-assert.equal((await call("/api/content/long-caption-001/rights", "PUT", {
+const feedMediaHash = "f".repeat(64);
+const feedCaption = "A Nile crocodile rests at the water's edge. Image: Creator via Pexels.";
+const feedCaptionHash = createHash("sha256").update(feedCaption, "utf8").digest("hex");
+const feedCreated = await call("/api/content", "POST", {
+  id: "facebook-feed-photo-001", content_type: "feed_post", caption: feedCaption,
+  media_url: "https://cdn.example.org/facebook-feed-photo.jpg", media_sha256: feedMediaHash
+});
+assert.equal(feedCreated.status, 201);
+assert.equal((await call("/api/content/facebook-feed-photo-001/rights", "PUT", {
   media_sha256: feedMediaHash, rights_status: "licensed", rights_holder: "Creator",
   source_url: "https://www.pexels.com/photo/example/", license_reference: "Pexels License"
 }, "reviewer")).status, 200);
-assert.equal((await call("/api/content/long-caption-001/media-evidence", "PUT", {
+assert.equal((await call("/api/content/facebook-feed-photo-001/media-evidence", "PUT", {
   media_sha256: feedMediaHash, media_origin: "licensed_stock", stock_footage_used: true,
   synthetic_visuals: false, ai_generated_video: false, source_creator: "Creator",
   license_name: "Pexels License", license_evidence_url: "https://www.pexels.com/license/",
@@ -411,14 +416,14 @@ const feedReviewBody = {
   watermark_scan_passed: true, media_accessibility_confirmed: true,
   script_originality_confirmed: true, voiceover_originality_confirmed: true
 };
-assert.equal((await call("/api/content/long-caption-001/review-evidence", "PUT", feedReviewBody, "reviewer")).status, 200);
-assert.equal((await call("/api/content/long-caption-001/submit-review", "POST", {})).status, 200);
-assert.equal((await call("/api/content/long-caption-001/approval", "POST", {
+assert.equal((await call("/api/content/facebook-feed-photo-001/review-evidence", "PUT", feedReviewBody, "reviewer")).status, 200);
+assert.equal((await call("/api/content/facebook-feed-photo-001/submit-review", "POST", {})).status, 200);
+assert.equal((await call("/api/content/facebook-feed-photo-001/approval", "POST", {
   decision: "approved", reviewer: "forged-body-reviewer",
   content_sha256: feedMediaHash, caption_sha256: feedCaptionHash
 }, "reviewer")).status, 200);
 const feedReservation = await call("/api/publication-reservations", "POST", {
-  content_id: "long-caption-001", platform: "facebook", account_id: "1431329126735709",
+  content_id: "facebook-feed-photo-001", platform: "facebook", account_id: "1431329126735709",
   idempotency_key: "facebook-feed-post-progress-001", media_sha256: feedMediaHash
 }, "publisher");
 assert.equal(feedReservation.status, 201);
