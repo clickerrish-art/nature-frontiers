@@ -97,8 +97,9 @@ export async function executeFacebookPublication({
 
   let payload = {};
   try { payload = await response.json(); } catch {}
-  const providerId = typeof payload?.post_id === "string" ? payload.post_id :
-    typeof payload?.id === "string" ? payload.id : undefined;
+  // Page Photos returns both a photo object ID and a Page post ID. Only
+  // post_id identifies the published Page post that can be read back.
+  const providerId = typeof payload?.post_id === "string" ? payload.post_id : undefined;
   const errorCode = Number.isInteger(Number(payload?.error?.code)) ? String(payload.error.code) : undefined;
   try {
     await api.recordPublicationAudit({
@@ -119,8 +120,28 @@ export async function executeFacebookPublication({
   }
 
   if (response.ok && providerId) {
-    const result = await api.reconcilePublication({ attemptId, outcome: "confirmed", platformPostId: providerId });
-    return { ...result, reservation_id: attemptId, platform_post_id: providerId, completed_at: now() };
+    let readBack;
+    try {
+      const verifyUrl = new URL(`https://graph.facebook.com/${graphVersion}/${encodeURIComponent(providerId)}`);
+      verifyUrl.searchParams.set("fields", "id,created_time,permalink_url");
+      readBack = await fetchImpl(verifyUrl.href, {
+        method: "GET",
+        headers: { authorization: "Bearer " + accessToken, accept: "application/json" },
+        redirect: "error"
+      });
+      const verified = readBack.ok ? await readBack.json() : null;
+      if (!verified || verified.id !== providerId) throw new Error("remote_post_readback_mismatch");
+      const result = await api.reconcilePublication({ attemptId, outcome: "confirmed", platformPostId: providerId });
+      return {
+        ...result, reservation_id: attemptId, platform_post_id: providerId,
+        permalink_url: typeof verified.permalink_url === "string" ? verified.permalink_url : undefined,
+        completed_at: now()
+      };
+    } catch {
+      try { await api.recordPublicationAudit({ ...auditBase, eventType: "provider.ambiguous", errorCode: "REMOTE_READBACK_FAILED" }); } catch {}
+      try { await api.reconcilePublication({ attemptId, outcome: "ambiguous", errorCode: "REMOTE_READBACK_FAILED" }); } catch {}
+      throw new Error("Facebook created a post but remote read-back could not verify it. The provider ID is retained for owner recovery; no retry was attempted.");
+    }
   }
   if (response.status >= 500 || !payload?.error) {
     try { await api.reconcilePublication({ attemptId, outcome: "ambiguous", errorCode: errorCode || "PROVIDER_RESULT_UNCLEAR" }); } catch {}
