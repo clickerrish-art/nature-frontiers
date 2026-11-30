@@ -5,8 +5,21 @@ import worker from "./worker.js";
 const assetBytes = Buffer.from("jpeg-bytes");
 const hash = createHash("sha256").update(assetBytes).digest("hex");
 const makeRequest = (path, method = "GET", init = {}) => new Request(`https://publisher.example${path}`, { method, ...init });
+const allTables = ["content_items", "approvals", "audit_events", "content_targets", "media_rights", "media_evidence", "review_evidence", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker", "facebook_reel_progress"];
+const schemaColumns = {
+  content_items: ["caption_sha256"],
+  approvals: ["caption_sha256"],
+  review_evidence: ["caption_sha256"],
+  publication_attempts: ["caption_sha256", "media_sha256", "account_id", "provider_phase", "provider_container_id"],
+  facebook_reel_progress: ["reservation_id", "video_id", "media_sha256", "phase"]
+};
 const env = {
-  DB: { prepare: (sql) => ({ first: async () => { assert.match(sql, /meta_webhook_events/); return { name: "meta_webhook_events" }; } }) },
+  DB: { prepare: (sql) => ({ all: async () => {
+    if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
+    const table = sql.match(/^PRAGMA table_info\((\w+)\)$/)?.[1];
+    assert.ok(table, "health may inspect only known required schema tables");
+    return { results: (schemaColumns[table] || []).map((name) => ({ name })) };
+  } }) },
   ASSETS: { fetch: async (request) => {
     assert.equal(request.method, "GET", "the Worker must fetch complete bytes to verify the hash, including for HEAD requests");
     return new Response(assetBytes, {
@@ -22,8 +35,35 @@ const healthBody = await health.json();
 assert.equal(healthBody.publishingEnabled, false);
 assert.equal(healthBody.dryRun, true);
 assert.equal(healthBody.emergencyStop, true);
-const incompleteHealth = await worker.fetch(makeRequest("/health"), { ...env, DB: { prepare: () => ({ first: async () => null }) } });
+const incompleteHealth = await worker.fetch(makeRequest("/health"), { ...env, DB: { prepare: () => ({ all: async () => ({ results: [{ name: "meta_webhook_events" }] }) }) } });
 assert.equal(incompleteHealth.status, 503);
+const missingCaptionColumnHealth = await worker.fetch(makeRequest("/health"), {
+  ...env,
+  DB: { prepare: (sql) => ({ all: async () => {
+    if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
+    const table = sql.match(/^PRAGMA table_info\((\w+)\)$/)?.[1];
+    return { results: (schemaColumns[table] || []).filter((name) => !(table === "review_evidence" && name === "caption_sha256")).map((name) => ({ name })) };
+  } }) }
+});
+assert.equal(missingCaptionColumnHealth.status, 503);
+const missingProviderProgressHealth = await worker.fetch(makeRequest("/health"), {
+  ...env,
+  DB: { prepare: (sql) => ({ all: async () => {
+    if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
+    const table = sql.match(/^PRAGMA table_info\((\w+)\)$/)?.[1];
+    return { results: (schemaColumns[table] || []).filter((name) => !(table === "publication_attempts" && name === "provider_phase")).map((name) => ({ name })) };
+  } }) }
+});
+assert.equal(missingProviderProgressHealth.status, 503, "health must fail closed until the Instagram progress migration is present");
+const missingContainerIdHealth = await worker.fetch(makeRequest("/health"), {
+  ...env,
+  DB: { prepare: (sql) => ({ all: async () => {
+    if (sql.includes("sqlite_master")) return { results: allTables.map((name) => ({ name })) };
+    const table = sql.match(/^PRAGMA table_info\((\w+)\)$/)?.[1];
+    return { results: (schemaColumns[table] || []).filter((name) => !(table === "publication_attempts" && name === "provider_container_id")).map((name) => ({ name })) };
+  } }) }
+});
+assert.equal(missingContainerIdHealth.status, 503, "health must fail closed without the durable provider container ID column");
 const incompleteHealthBody = await incompleteHealth.json();
 assert.equal(incompleteHealthBody.status, "degraded");
 assert.equal(incompleteHealthBody.database, "schema_incomplete");
@@ -146,5 +186,9 @@ const streamedOversize = await worker.fetch(new Request("https://publisher.examp
 assert.equal(streamedOversize.status, 413);
 const webhookMethod = await worker.fetch(makeRequest("/webhooks/meta", "PUT"), webhookEnv);
 assert.equal(webhookMethod.status, 405);
+
+// The source-controlled publisher entrypoint is fetch-only; scheduled/queue execution is not part of this Worker.
+assert.equal(worker.scheduled, undefined, "publisher Worker must not expose a scheduled handler");
+assert.equal(worker.queue, undefined, "publisher Worker must not expose a queue consumer");
 
 console.log("PASS: worker health/media routes and Meta webhook challenge, HMAC, schema, bounded body, minimal idempotent D1 persistence, and fail-closed acknowledgements");

@@ -1,0 +1,35 @@
+name: Durable publisher media handoff tests
+
+on:
+  pull_request:
+    branches:
+      - codex/instagram-unified-login-setup
+    paths:
+      - "workers/phase1-media-recovery/publisher-media-handoff.js"
+      - "workers/phase1-media-recovery/publisher-media-handoff.test.mjs"
+      - ".github/workflows/publisher-media-handoff-tests.yml"
+  push:
+    branches:
+      - codex/nf-durable-publisher-api
+    paths:
+      - "workers/phase1-media-recovery/publisher-media-handoff.js"
+      - "workers/phase1-media-recovery/publisher-media-handoff.test.mjs"
+      - ".github/workflows/publisher-media-handoff-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  media-handoff:
+    name: Exact-hash media handoff (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run media handoff tests
+        run: node --test workers/phase1-media-recovery/publisher-media-handoff.test.mjs

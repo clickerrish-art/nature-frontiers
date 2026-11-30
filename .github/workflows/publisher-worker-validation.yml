@@ -1,0 +1,97 @@
+name: Nature Frontiers durable publisher Worker validation
+
+on:
+  push:
+    branches:
+      - codex/nf-durable-publisher-api
+    paths:
+      - "workers/nature-frontiers-publisher/**"
+      - "workers/phase1-media-recovery/**"
+      - "workers/phase1-media-worker/**"
+      - "workers/nf-adapter-worker-rehearsal/**"
+      - "scripts/**"
+      - "package.json"
+      - ".github/workflows/publisher-worker-validation.yml"
+  pull_request:
+    branches:
+      - codex/instagram-unified-login-setup
+    paths:
+      - "workers/nature-frontiers-publisher/**"
+      - "workers/phase1-media-recovery/**"
+      - "workers/phase1-media-worker/**"
+      - "workers/nf-adapter-worker-rehearsal/**"
+      - "scripts/**"
+      - "package.json"
+      - ".github/workflows/publisher-worker-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nature-frontiers-worker-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  worker-and-platform-safety:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Validate catalogue
+        run: node scripts/validate-campaign.mjs
+      - name: Test migration planner and D1 adapter contracts (no live D1 binding or credentials)
+        run: npm run test:migrations
+      - name: Check migration planner syntax
+        run: node --check scripts/migrations/planner.mjs && node --check scripts/migrations/plan.mjs && node --check scripts/migrations/d1-lock-adapter.mjs && node --check scripts/migrations/d1-run-store.mjs && node --check scripts/migrations/migration-runner.mjs
+      - name: Check Worker and durable publisher client syntax
+        run: node --check workers/nature-frontiers-publisher/worker.js && node --check workers/nf-adapter-worker-rehearsal/worker.js && node --check workers/nf-adapter-worker-rehearsal/operator-interface.mjs && node --check scripts/durable-publisher-api.mjs && node --check scripts/test-durable-publisher-api.mjs && node --check scripts/instagram-durable-publisher.mjs && node --check scripts/test-instagram-durable-publisher.mjs
+      - name: Test signed durable publisher API client and Facebook/Instagram durable adapters (mocked; no Worker or Meta calls)
+        run: npm run test:durable-publisher-api && npm run test:facebook-durable-publisher && npm run test:instagram-durable-publisher
+      - name: Check isolated Phase 1 media recovery Worker syntax
+        run: for file in workers/phase1-media-recovery/*.js workers/phase1-media-worker/*.js; do node --check "$file"; done
+      - name: Test header-authenticated Phase 1 media recovery runner (in-memory only)
+        run: npm run test:phase1-recovery
+      - name: Install zero-cost FFmpeg media decoder on the ephemeral runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+          command -v ffmpeg
+          command -v ffprobe
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+      - name: Run exact-source durable publisher lifecycle against disposable local D1
+        run: |
+          node --check workers/phase1-media-recovery/publisher-lifecycle-local-d1-test-entry.js
+          node --check workers/phase1-media-recovery/publisher-lifecycle-local-d1.integration.mjs
+          node workers/phase1-media-recovery/publisher-lifecycle-local-d1.integration.mjs
+      - name: Verify publisher API migration schema and failed-upgrade rollback
+        run: npm run test:publisher-schema
+      - name: Run publisher API against disposable Wrangler local D1 (no remote resources)
+        run: node workers/nature-frontiers-publisher/local-d1.integration.mjs
+      - name: Test health, media and signed Meta webhook routes
+        run: node workers/nature-frontiers-publisher/worker.test.mjs
+      - name: Test SQLite-backed content, rights, approvals and durable reservation API
+        run: node workers/nature-frontiers-publisher/worker-api.test.mjs
+      - name: Test Meta webhook verifier
+        run: npm run test:meta-webhook
+      - name: Test Instagram API and campaign gates
+        run: npm run test:instagram-api && npm run test:instagram-campaign
+      - name: Test Instagram media and read-only readiness contracts
+        run: npm run test:instagram-media && npm run test:instagram-live-readiness
+      - name: Test cross-platform prepublish gate
+        run: npm run test:prepublish
+      - name: Test fail-closed publishing controls
+        run: npm run test:publishing
+      - name: Ensure no live credentials are exposed to CI
+        run: |
+          test -z "${PUBLISHER_API_TOKEN:-}"
+          test -z "${PUBLISHER_CREATOR_SECRET:-}"
+          test -z "${PUBLISHER_REVIEWER_SECRET:-}"
+          test -z "${PUBLISHER_DISPATCH_SECRET:-}"
+          test -z "${PUBLISHER_OWNER_SECRET:-}"
+          test -z "${META_PAGE_ACCESS_TOKEN:-}"
+          test -z "${INSTAGRAM_ACCESS_TOKEN:-}"
+          echo "No publisher or Meta credentials are exposed to this test job."

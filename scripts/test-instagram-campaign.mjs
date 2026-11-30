@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { validateInstagramCampaign } from "./instagram-campaign-gate.mjs";
 import { createPublicMediaHost } from "./instagram-media-host.mjs";
-import { createMemoryInstagramStateStore, createGitHubInstagramStateStore } from "./instagram-state-store.mjs";
+import { createMemoryInstagramStateStore, createGitHubInstagramStateStore, createDurableInstagramStateStore } from "./instagram-state-store.mjs";
 import { runInstagramCampaign } from "./instagram-publisher.mjs";
 
 const now = new Date("2026-11-16T12:00:00.000Z");
@@ -44,6 +44,73 @@ function makeApi(overrides = {}) {
 }
 const mediaHost = { async resolveAndVerify() { return { url: "https://media.example.test/nature-frontiers/ig/post-1.jpg", contentType: "image/jpeg", contentLength: 100, sha256: sha }; } };
 const tests = [
+  ["D1 state store checkpoints each provider phase before advancing local state", async () => {
+    const events = [];
+    const store = createDurableInstagramStateStore({
+      campaignId: "ig-campaign-1",
+      reservation: { reservation_id: "attempt-d1-001", provider_phase: "reserved" },
+      updateProgress: async (event) => { events.push(event); }
+    });
+    let state = await store.read();
+    const baseReservation = { campaign_id: "ig-campaign-1", status: "reserved" };
+    await store.write({ ...state, reservations: { "ig-campaign-1": baseReservation } });
+    state = await store.read();
+    await store.write({ ...state, reservations: { "ig-campaign-1": { ...baseReservation, status: "container_creating" } } });
+    state = await store.read();
+    await store.write({ ...state, reservations: { "ig-campaign-1": { ...baseReservation, status: "container_created", container_id: "ig-container-001" } } });
+    state = await store.read();
+    await store.write({ ...state, reservations: { "ig-campaign-1": { ...baseReservation, status: "publishing", container_id: "ig-container-001" } } });
+    assert.deepEqual(events.map(event => [event.expectedPhase,event.phase]), [
+      ["reserved","container_creating"], ["container_creating","container_created"], ["container_created","publishing"]
+    ]);
+  }],
+  ["D1 state store resumes only a persisted container and blocks ambiguous phases", async () => {
+    const store = createDurableInstagramStateStore({
+      campaignId: "ig-campaign-1",
+      reservation: { reservation_id: "attempt-d1-002", provider_phase: "container_created", provider_container_id: "ig-container-resume" },
+      updateProgress: async () => {}
+    });
+    assert.equal((await store.read()).reservations["ig-campaign-1"].container_id, "ig-container-resume");
+    assert.throws(() => createDurableInstagramStateStore({
+      campaignId: "ig-campaign-1",
+      reservation: { reservation_id: "attempt-d1-003", provider_phase: "publishing" },
+      updateProgress: async () => {}
+    }), /owner reconciliation/);
+  }],
+  ["D1 state store does not advance when durable checkpoint write fails", async () => {
+    const store = createDurableInstagramStateStore({
+      campaignId: "ig-campaign-1",
+      reservation: { reservation_id: "attempt-d1-004", provider_phase: "reserved" },
+      updateProgress: async () => { throw new Error("D1 unavailable"); }
+    });
+    let state = await store.read();
+    const baseReservation = { campaign_id: "ig-campaign-1", status: "reserved" };
+    await store.write({ ...state, reservations: { "ig-campaign-1": baseReservation } });
+    state = await store.read();
+    await assert.rejects(() => store.write({
+      ...state, reservations: { "ig-campaign-1": { ...baseReservation, status: "container_creating" } }
+    }), /D1 unavailable/);
+    assert.equal((await store.read()).reservations["ig-campaign-1"].status, "reserved");
+  }],
+  ["D1 state store rejects a denied final publish checkpoint before calling Meta", async () => {
+    const stateStore = createDurableInstagramStateStore({
+      campaignId: "ig-campaign-1",
+      reservation: { reservation_id: "attempt-d1-005", provider_phase: "container_created", provider_container_id: "ig-container-expired" },
+      updateProgress: async ({ expectedPhase, phase }) => {
+        assert.equal(expectedPhase, "container_created");
+        assert.equal(phase, "publishing");
+        throw new Error("Durable publisher API rejected the request (HTTP 409, current_approval_verified_rights_and_media_evidence_required).");
+      }
+    });
+    const { api, calls } = makeApi();
+    await assert.rejects(() => runInstagramCampaign({
+      campaign: validCampaign(), policy, env: liveEnv, stateStore, mediaHost, api, now
+    }), /HTTP 409/);
+    assert.equal((await stateStore.read()).reservations["ig-campaign-1"].status, "container_created");
+    assert.ok(calls.includes("status"));
+    assert.ok(calls.includes("quota"));
+    assert.ok(!calls.includes("publish"), "Meta publish must not be called after the durable final checkpoint is denied");
+  }],
   ["missing technical media preflight is blocked", () => { const c=validCampaign(); delete c.media_assets[0].technical_check; assert.ok(validateInstagramCampaign(c,[],policy,now).issues.some(x=>x.code==="MEDIA_TECHNICAL_CHECK_MISSING")); }],
   ["Reel without explicit feed-sharing preference is blocked", () => { const c=validCampaign(); c.media_assets[0].kind="reel"; c.media_assets[0].share_to_feed=undefined; c.media_assets[0].technical_check={status:"passed",tool:"ffprobe",kind:"reel",sha256:sha,checked_at:"2026-11-16T11:00:00.000Z",file_size:100,format:"mp4",width:1080,height:1920,aspect_ratio:0.5625,video:{codec:"h264",fps:30,duration_seconds:60,bitrate_bps:10000000}}; c.human_approval.media_sha256=[sha]; assert.ok(validateInstagramCampaign(c,[],policy,now).issues.some(x=>x.code==="REEL_FEED_SETTING_MISSING")); }],
   ["complete Instagram approval and rights evidence passes", () => assert.equal(validateInstagramCampaign(validCampaign(), [], policy, now).ok, true)],

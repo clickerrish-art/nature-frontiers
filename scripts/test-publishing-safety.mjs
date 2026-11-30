@@ -52,14 +52,21 @@ for (const test of cases) {
 const workflow = await readFile(".github/workflows/publishing-readiness.yml", "utf8");
 const instagramRunner = await readFile("scripts/publish-instagram.mjs", "utf8");
 if (workflow.includes("github.ref == 'refs/heads/main'") &&
-    workflow.includes("facebook-publisher:\n    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'") &&
+    workflow.includes("facebook-publisher:\n    if: github.event_name == 'pull_request' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')") &&
+    workflow.includes("Run offline Facebook durable publisher contract (pull requests only)") &&
+    workflow.includes("instagram-preflight:\n    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'") &&
+    workflow.includes("Run offline Instagram media and read-only readiness contracts (pull requests only)") &&
+    workflow.includes("instagram-publisher:\n    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.live_publish_authorized == true && github.ref == 'refs/heads/main')") &&
+    workflow.includes("Run offline durable Instagram publisher contract (pull requests only)") &&
     !workflow.includes("INSTAGRAM_STATE_BRANCH") &&
     instagramRunner.includes('process.env.GITHUB_REF_NAME !== "main"') &&
-    instagramRunner.includes('const stateBranch = "instagram-publishing-state";')) {
-  console.log("PASS: Instagram live publisher is main-only and writes durable state to its dedicated non-default branch");
+    instagramRunner.includes('createDurableInstagramStateStore') &&
+    !instagramRunner.includes('createGitHubInstagramStateStore') &&
+    !instagramRunner.includes('instagram-publishing-state')) {
+  console.log("PASS: PR jobs execute offline publisher contracts while live publishers remain main-only and secrets stay in live steps");
 } else {
   failed++;
-  console.error("FAIL: Instagram publisher production-branch or dedicated-state-branch wiring is missing");
+  console.error("FAIL: Instagram publisher PR/offline or production-branch safety wiring is missing");
 }
 const mediaHostWorkflow = await readFile(".github/workflows/publishing-readiness.yml", "utf8");
 if (mediaHostWorkflow.includes("format('https://raw.githubusercontent.com/{0}/{1}/media/instagram/', github.repository, github.sha)") &&

@@ -38,8 +38,18 @@ async function request(config, path, { method = "GET", body } = {}) {
   let payload;
   try { payload = JSON.parse(raw); } catch { payload = null; }
   if (!response.ok || !payload || payload.error) {
-    const code = Number.isInteger(Number(payload?.error?.code)) ? Number(payload.error.code) : "unknown";
-    throw new Error(`Instagram Graph API request failed (HTTP ${response.status}, code ${code}). No automatic retry was attempted.`);
+    const code = Number.isInteger(Number(payload?.error?.code)) ? Number(payload.error.code) : null;
+    const error = new Error(`Instagram Graph API request failed (HTTP ${response.status}, code ${code ?? "unknown"}). No automatic retry was attempted.`);
+    error.status = response.status;
+    error.code = code;
+    error.metaMessage = typeof payload?.error?.message === "string" ? payload.error.message : "";
+    error.usageHeaders = {
+      app: response.headers?.get?.("x-app-usage") ?? null,
+      page: response.headers?.get?.("x-page-usage") ?? null,
+      businessUseCase: response.headers?.get?.("x-business-use-case-usage") ?? null,
+      retryAfter: response.headers?.get?.("retry-after") ?? null
+    };
+    throw error;
   }
   return payload;
 }

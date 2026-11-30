@@ -1,0 +1,16 @@
+name = "nf-publisher-lifecycle-local-d1-test"
+main = "publisher-lifecycle-local-d1-test-entry.js"
+compatibility_date = "2026-11-29"
+workers_dev = false
+
+[vars]
+NF_DURABLE_PUBLISHER_PLAN_ONLY = "true"
+NF_PUBLISHER_REHEARSAL_TARGET_ID = "nf-phase2-publisher-lifecycle-20261129"
+NF_PUBLISHER_REHEARSAL_OWNER_ID = "nf-phase2-rehearsal-owner"
+NF_PUBLISHER_LOCAL_D1_TESTS = "true"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nf-publisher-lifecycle-local-test"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "test-fixtures/durable-publisher-migrations"

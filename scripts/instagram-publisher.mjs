@@ -9,7 +9,7 @@ function fail(code, message) { return { ok: false, code, message }; }
 
 export async function runInstagramCampaign({
   campaign, history = [], products = [], policy = {}, env = {}, stateStore, mediaHost, api,
-  now = new Date(), logger = console
+  now = new Date(), logger = console, onProviderError
 }) {
   if (env.PUBLISH_EMERGENCY_STOP !== "false") return fail("EMERGENCY_STOP", "Emergency stop is active.");
   if (env.PUBLISH_ENABLED !== "true") return fail("GLOBAL_PUBLISH_DISABLED", "Global publishing is not explicitly enabled.");
@@ -35,7 +35,7 @@ export async function runInstagramCampaign({
   let state = await stateStore.read();
   const reservations = state.reservations ?? {};
   let reservation = reservations[id];
-  if (reservation && reservation.fingerprint !== fp) return fail("RESERVATION_FINGERPRINT_MISMATCH", "Campaign content changed after reservation; manual review is required.");
+  if (reservation?.fingerprint && reservation.fingerprint !== fp) return fail("RESERVATION_FINGERPRINT_MISMATCH", "Campaign content changed after reservation; manual review is required.");
   if (reservation?.status === "published") return { ok: true, status: "already_published", mediaId: reservation.media_id, permalink: reservation.permalink };
   if (reservation?.status === "publishing" || reservation?.status === "unknown") {
     const recent = await api.listRecentMedia(100);
@@ -65,7 +65,7 @@ export async function runInstagramCampaign({
 
   if (!reservation) {
     const quota = await api.getPublishingLimit();
-    if (quota.quotaUsage >= quota.quotaTotal) return fail("PUBLISHING_QUOTA_REACHED", "Meta reported publishing quota reached.");
+    if (quota.quotaUsage >= quota.quotaTotal) return { ...fail("PUBLISHING_QUOTA_REACHED", "Meta reported publishing quota reached."), retryable: true };
     const hosted = await mediaHost.resolveAndVerify(campaign.media_assets[0]);
     if (hosted.contentLength !== campaign.media_assets[0].technical_check.file_size) return fail("MEDIA_SIZE_MISMATCH", "Hosted media byte count differs from the technical preflight manifest.");
     reservation = {
@@ -83,12 +83,21 @@ export async function runInstagramCampaign({
     if (hostedAgain.url !== reservation.media_url || hostedAgain.sha256 !== campaign.media_assets[0].sha256.toLowerCase() || hostedAgain.contentLength !== reservation.media_file_size) {
       return fail("HOSTED_MEDIA_CHANGED", "Public media bytes or URL changed after reservation; no container or post was created.");
     }
+    reservation = { ...reservation, status: "container_creating" };
+    await stateStore.write({ ...state, reservations: { ...reservations, [id]: reservation } });
+    state = await stateStore.read();
     let created;
     try {
       created = await api.createContainer({
         kind: campaign.media_assets[0].kind, url: reservation.media_url, caption: campaign.caption.trim(), shareToFeed: campaign.media_assets[0].share_to_feed, aiGenerated: campaign.media_assets[0].ai_generated === true
       });
     } catch (error) {
+      try { await onProviderError?.(error); }
+      catch {
+        reservation = { ...reservation, status: "unknown", container_create_failure: "CIRCUIT_PERSISTENCE_FAILED" };
+        await stateStore.write({ ...state, reservations: { ...state.reservations, [id]: reservation } });
+        return fail("CIRCUIT_PERSISTENCE_FAILED", "Meta safety signal was detected but durable circuit persistence failed; manual review is required.");
+      }
       reservation = { ...reservation, status: "unknown", container_create_failure: error?.name ?? "Error" };
       await stateStore.write({ ...state, reservations: { ...state.reservations, [id]: reservation } });
       return fail("CONTAINER_CREATE_AMBIGUOUS", "Container creation failed or was ambiguous; inspect before retrying.");
@@ -104,9 +113,9 @@ export async function runInstagramCampaign({
   }
 
   const container = await api.getContainerStatus(reservation.container_id);
-  if (container.statusCode !== "FINISHED") return fail("CONTAINER_NOT_READY", `Meta container status is ${container.statusCode}; publication is blocked.`);
+  if (container.statusCode !== "FINISHED") return { ...fail("CONTAINER_NOT_READY", `Meta container status is ${container.statusCode}; publication is blocked.`), retryable: true };
   const finalQuota = await api.getPublishingLimit();
-  if (finalQuota.quotaUsage >= finalQuota.quotaTotal) return fail("PUBLISHING_QUOTA_REACHED", "Meta reported publishing quota reached immediately before publication.");
+  if (finalQuota.quotaUsage >= finalQuota.quotaTotal) return { ...fail("PUBLISHING_QUOTA_REACHED", "Meta reported publishing quota reached immediately before publication."), retryable: true };
   reservation = { ...reservation, status: "publishing", publish_attempted_at: now.toISOString() };
   await stateStore.write({ ...state, reservations: { ...state.reservations, [id]: reservation } });
   state = await stateStore.read();
@@ -114,6 +123,12 @@ export async function runInstagramCampaign({
   try {
     published = await api.publishContainer(reservation.container_id);
   } catch (error) {
+    try { await onProviderError?.(error); }
+    catch {
+      reservation = { ...reservation, status: "unknown", failure_type: "CIRCUIT_PERSISTENCE_FAILED" };
+      await stateStore.write({ ...state, reservations: { ...state.reservations, [id]: reservation } });
+      return fail("CIRCUIT_PERSISTENCE_FAILED", "Meta safety signal was detected but durable circuit persistence failed; manual review is required.");
+    }
     reservation = { ...reservation, status: "unknown", failure_type: error?.name ?? "Error" };
     await stateStore.write({ ...state, reservations: { ...state.reservations, [id]: reservation } });
     return fail("PUBLISH_OUTCOME_AMBIGUOUS", "Publish request failed or was ambiguous; durable state blocks retries. Inspect the account.");
