@@ -362,7 +362,7 @@ async function handlePublisherApi(request, env) {
         apiFirst(env, "SELECT * FROM review_evidence WHERE content_id = ? AND content_sha256 = ?", [item.id, item.media_sha256]),
         apiAll(env, "SELECT id, reviewer, decision, content_sha256, caption_sha256, created_at FROM approvals WHERE content_id = ? ORDER BY created_at DESC, rowid DESC", [item.id]),
         apiAll(env, "SELECT platform, account_id, platform_media_id, published_at, status FROM content_targets WHERE content_id = ?", [item.id]),
-        apiAll(env, "SELECT id, platform, account_id, idempotency_key, state, caption_sha256, media_sha256, provider_phase, platform_post_id, started_at, finished_at, error_code FROM publication_attempts WHERE content_id = ? ORDER BY started_at DESC", [item.id])
+        apiAll(env, "SELECT p.id, p.platform, p.account_id, p.idempotency_key, p.state, p.caption_sha256, p.media_sha256, p.provider_phase, p.platform_post_id, (SELECT a.provider_object_id FROM publisher_provider_audit a WHERE a.reservation_id = p.id AND a.event_type = 'provider.response' AND a.provider_object_id IS NOT NULL ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1) AS provider_object_id, p.started_at, p.finished_at, p.error_code FROM publication_attempts p WHERE p.content_id = ? ORDER BY p.started_at DESC", [item.id])
       ]);
       return json({ ok: true, item, rights, evidence, review_evidence: reviewEvidence, approvals, targets, attempts });
     }
