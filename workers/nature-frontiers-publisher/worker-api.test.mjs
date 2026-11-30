@@ -509,8 +509,9 @@ assert.equal(igCreating.status, 200);
 const igCreatingReplay = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "reserved", phase: "container_creating"
 }, "publisher");
-assert.equal(igCreatingReplay.status, 200);
-assert.equal((await igCreatingReplay.json()).idempotent_replay, true);
+assert.equal(igCreatingReplay.status, 409);
+assert.equal((await igCreatingReplay.json()).error, "owner_reconciliation_required",
+  "a repeated in-flight Instagram container creation must require owner reconciliation");
 assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "container_creating", phase: "container_created"
 }, "publisher")).status, 400);
