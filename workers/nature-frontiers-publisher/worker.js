@@ -738,6 +738,7 @@ async function handlePublisherApi(request, env) {
       if (attempt.platform !== "instagram") return json({ ok: false, error: "provider_progress_only_supported_for_instagram" }, 409);
       if (attempt.state !== "reserved") return json({ ok: false, error: "owner_reconciliation_required" }, 409);
       if (attempt.provider_phase === phase) {
+        if (phase === "publishing") return json({ ok: false, error: "owner_reconciliation_required" }, 409);
         if (phase === "container_created" && attempt.provider_container_id !== containerId) return json({ ok: false, error: "provider_container_id_conflict" }, 409);
         return json({ ok: true, reservation_id: attemptId, provider_phase: phase, idempotent_replay: true });
       }

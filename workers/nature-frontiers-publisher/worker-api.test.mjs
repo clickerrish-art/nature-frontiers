@@ -453,7 +453,12 @@ assert.equal(igPublishing.status, 200);
 const igPublishingReplay = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "container_created", phase: "publishing"
 }, "publisher");
-assert.equal(igPublishingReplay.status, 200);
+assert.equal(igPublishingReplay.status, 409,
+  "a persisted publishing phase must require owner reconciliation rather than authorize an automatic replay");
+assert.equal((await igPublishingReplay.json()).error, "owner_reconciliation_required");
+assert.equal(database.prepare("SELECT provider_phase FROM publication_attempts WHERE id = ?")
+  .get(igReservationJson.reservation_id).provider_phase, "publishing",
+  "owner reconciliation must not erase the persisted publishing checkpoint");
 const igState = await call("/api/content/ig-crocodile-reel-001", "GET");
 const igStateJson = await igState.json();
 assert.equal(igStateJson.targets[0].platform, "instagram");
