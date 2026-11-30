@@ -1,7 +1,37 @@
 import { createHash, randomUUID } from "node:crypto";
 
 function sha256(value) {
-  return createHash("sha256").update(value, "utf8").digest("hex");
+  return createHash("sha256").update(value).digest("hex");
+}
+
+async function loadApprovedFacebookPhoto({ fetchImpl, item }) {
+  if (item.content_type !== "feed_post") {
+    throw new Error("Facebook media dispatch currently supports approved feed photos only; Reels remain disabled.");
+  }
+  let mediaUrl;
+  try { mediaUrl = new URL(item.media_url); } catch { throw new Error("Approved Facebook media URL is invalid."); }
+  if (mediaUrl.protocol !== "https:" || mediaUrl.username || mediaUrl.password ||
+      mediaUrl.hostname === "localhost" || mediaUrl.hostname.endsWith(".localhost")) {
+    throw new Error("Approved Facebook media must use a public HTTPS URL.");
+  }
+  const response = await fetchImpl(mediaUrl.href, { method: "GET", redirect: "error" });
+  if (!response.ok) throw new Error(`Approved Facebook media could not be retrieved (HTTP ${response.status}).`);
+  const mimeType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!["image/jpeg", "image/png"].includes(mimeType)) {
+    throw new Error("Facebook feed media must be a validated JPEG or PNG image.");
+  }
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > 10 * 1024 * 1024) {
+    throw new Error("Facebook feed photo exceeds the 10 MB Page Photos limit.");
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) {
+    throw new Error("Facebook feed photo is empty or exceeds the 10 MB Page Photos limit.");
+  }
+  if (sha256(bytes) !== item.media_sha256) {
+    throw new Error("Retrieved Facebook media bytes do not match the approved SHA-256 hash.");
+  }
+  return { bytes, mimeType };
 }
 
 export async function executeFacebookPublication({
@@ -13,20 +43,25 @@ export async function executeFacebookPublication({
       typeof api.getCircuitBreaker !== "function" || typeof api.openCircuitBreaker !== "function") {
     throw new Error("Complete durable publisher API lifecycle is required.");
   }
-  if (!/^v\d+\.\d+$/.test(graphVersion || "") || !pageId || !accessToken || !contentId || !message) {
+  if (!/^v\\d+\\.\\d+$/.test(graphVersion || "") || !pageId || !accessToken || !contentId || !message) {
     throw new Error("Facebook provider configuration and approved durable content are required.");
   }
   const content = await api.getContent(contentId);
   const item = content?.item;
   if (!item || item.id !== contentId || item.status !== "approved" || item.caption !== message ||
       !/^[a-f0-9]{64}$/i.test(item.media_sha256 || "") ||
-      sha256(item.caption) !== item.caption_sha256) {
-    throw new Error("Durable Facebook content must be approved and match the exact caption and media hashes.");
+      sha256(item.caption) !== item.caption_sha256 || typeof item.media_url !== "string") {
+    throw new Error("Durable Facebook content must be approved and match the exact caption, media URL and media hashes.");
   }
   const circuit = await api.getCircuitBreaker();
   if (circuit?.open === true) throw new Error("Meta circuit breaker is open; manual owner review is required.");
+
+  // Verify the exact approved photo bytes before reserving or contacting Meta.
+  const media = await loadApprovedFacebookPhoto({ fetchImpl, item });
   const correlationId = randomUUID();
-  const messageHash = sha256(message);
+  const requestHash = sha256(Buffer.concat([
+    Buffer.from(item.caption_sha256, "utf8"), Buffer.from("\\n"), Buffer.from(item.media_sha256, "utf8")
+  ]));
   const reservation = await api.reservePublication({
     contentId, platform: "facebook", accountId: pageId, idempotencyKey,
     mediaSha256: item.media_sha256, captionSha256: item.caption_sha256
@@ -37,19 +72,24 @@ export async function executeFacebookPublication({
   const attemptId = reservation.reservation_id;
   const auditBase = { reservationId: attemptId, correlationId };
   try {
-    await api.recordPublicationAudit({ ...auditBase, eventType: "provider.request", requestSha256: messageHash });
-  } catch (error) {
+    await api.recordPublicationAudit({ ...auditBase, eventType: "provider.request", requestSha256: requestHash });
+  } catch {
     await api.reconcilePublication({ attemptId, outcome: "failed", errorCode: "AUDIT_REQUEST_FAILED" });
     throw new Error("Provider request was not sent because durable request audit failed.");
   }
 
   let response;
   try {
+    const form = new FormData();
+    form.set("caption", message);
+    form.set("published", "true");
+    form.set("source", new Blob([media.bytes], { type: media.mimeType }), media.mimeType === "image/png" ? "approved.png" : "approved.jpg");
+    form.set("access_token", accessToken);
     response = await fetchImpl(
-      `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(pageId)}/feed`,
-      { method: "POST", body: new URLSearchParams({ message, access_token: accessToken }) }
+      `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(pageId)}/photos`,
+      { method: "POST", body: form }
     );
-  } catch (error) {
+  } catch {
     try { await api.recordPublicationAudit({ ...auditBase, eventType: "provider.ambiguous", errorCode: "TRANSPORT_TIMEOUT" }); } catch {}
     try { await api.reconcilePublication({ attemptId, outcome: "ambiguous", errorCode: "TRANSPORT_TIMEOUT" }); } catch {}
     throw new Error("Facebook result is ambiguous. Reservation is held for owner reconciliation; no retry was attempted.");
@@ -57,7 +97,8 @@ export async function executeFacebookPublication({
 
   let payload = {};
   try { payload = await response.json(); } catch {}
-  const providerId = typeof payload?.id === "string" ? payload.id : undefined;
+  const providerId = typeof payload?.post_id === "string" ? payload.post_id :
+    typeof payload?.id === "string" ? payload.id : undefined;
   const errorCode = Number.isInteger(Number(payload?.error?.code)) ? String(payload.error.code) : undefined;
   try {
     await api.recordPublicationAudit({
