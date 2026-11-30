@@ -501,7 +501,7 @@ assert.equal((await call("/api/publication-attempts/" + igReservationJson.reserv
 }, "reviewer")).status, 403);
 assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "reserved", phase: "publishing"
-}, "publisher")).status, 400);
+}, "publisher")).status, 409);
 const igCreating = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "reserved", phase: "container_creating"
 }, "publisher");
