@@ -585,7 +585,7 @@ async function handlePublisherApi(request, env) {
 
     if (parts.length === 3 && parts[1] === "meta" && parts[2] === "circuit-breaker" && method === "GET") {
       const state = await apiFirst(env, "SELECT is_open, reason, opened_at, opened_by, closed_at, closed_by, updated_at FROM publisher_circuit_breaker WHERE id = 1");
-      return json({ ok: true, open: state?.is_open === 1, reason: state?.reason || null,
+      return json({ ok: true, open: !state || state.is_open !== 0, reason: state?.reason || (!state ? "circuit_breaker_state_missing" : null),
         opened_at: state?.opened_at || null, opened_by: state?.opened_by || null,
         closed_at: state?.closed_at || null, closed_by: state?.closed_by || null,
         updated_at: state?.updated_at || null });
@@ -658,7 +658,7 @@ async function handlePublisherApi(request, env) {
         return json({ ok: false, error: "publication_reservations_disabled_by_safety_policy" }, 423);
       }
       const circuit = await apiFirst(env, "SELECT is_open FROM publisher_circuit_breaker WHERE id = 1");
-      if (circuit?.is_open === 1) return json({ ok: false, error: "meta_circuit_breaker_open" }, 423);
+      if (!circuit || circuit.is_open !== 0) return json({ ok: false, error: "meta_circuit_breaker_open_or_missing" }, 423);
       const platform = body.platform;
       const contentId = body.content_id;
       const accountId = body.account_id;
@@ -766,10 +766,10 @@ async function handlePublisherApi(request, env) {
             target?.account_id !== attempt.account_id || target.status !== "publishing") {
           return json({ ok: false, error: "current_approval_verified_rights_and_media_evidence_required" }, 409);
         }
-        if (circuit?.is_open === 1) return json({ ok: false, error: "meta_circuit_breaker_open" }, 423);
+        if (!circuit || circuit.is_open !== 0) return json({ ok: false, error: "meta_circuit_breaker_open_or_missing" }, 423);
       }
       const progressUpdateSql = phase === "publishing"
-        ? "UPDATE publication_attempts SET provider_phase = ?, provider_container_id = COALESCE(?, provider_container_id) WHERE id = ? AND platform = 'instagram' AND state = 'reserved' AND provider_phase = ? AND (? IS NULL OR provider_container_id IS NULL OR provider_container_id = ?) AND EXISTS (SELECT 1 FROM content_items c WHERE c.id = ? AND c.status = 'publishing' AND c.media_sha256 = ? AND c.caption_sha256 = ?) AND EXISTS (SELECT 1 FROM media_rights r WHERE r.media_sha256 = ? AND r.rights_status IN ('licensed','owned','public_domain') AND r.verified_by IS NOT NULL AND r.verified_at IS NOT NULL AND (r.expires_at IS NULL OR julianday(r.expires_at) > julianday('now'))) AND EXISTS (SELECT 1 FROM approvals a WHERE a.content_id = ? AND a.decision = 'approved' AND a.content_sha256 = ? AND a.caption_sha256 = ? AND a.rowid = (SELECT a2.rowid FROM approvals a2 WHERE a2.content_id = ? ORDER BY a2.created_at DESC, a2.rowid DESC LIMIT 1)) AND EXISTS (SELECT 1 FROM media_evidence e WHERE e.media_sha256 = ?) AND EXISTS (SELECT 1 FROM review_evidence re WHERE re.content_id = ? AND re.content_sha256 = ? AND re.caption_sha256 = ?) AND EXISTS (SELECT 1 FROM content_targets t WHERE t.content_id = ? AND t.platform = 'instagram' AND t.account_id = ? AND t.status = 'publishing') AND NOT EXISTS (SELECT 1 FROM publisher_circuit_breaker b WHERE b.id = 1 AND b.is_open = 1)"
+        ? "UPDATE publication_attempts SET provider_phase = ?, provider_container_id = COALESCE(?, provider_container_id) WHERE id = ? AND platform = 'instagram' AND state = 'reserved' AND provider_phase = ? AND (? IS NULL OR provider_container_id IS NULL OR provider_container_id = ?) AND EXISTS (SELECT 1 FROM content_items c WHERE c.id = ? AND c.status = 'publishing' AND c.media_sha256 = ? AND c.caption_sha256 = ?) AND EXISTS (SELECT 1 FROM media_rights r WHERE r.media_sha256 = ? AND r.rights_status IN ('licensed','owned','public_domain') AND r.verified_by IS NOT NULL AND r.verified_at IS NOT NULL AND (r.expires_at IS NULL OR julianday(r.expires_at) > julianday('now'))) AND EXISTS (SELECT 1 FROM approvals a WHERE a.content_id = ? AND a.decision = 'approved' AND a.content_sha256 = ? AND a.caption_sha256 = ? AND a.rowid = (SELECT a2.rowid FROM approvals a2 WHERE a2.content_id = ? ORDER BY a2.created_at DESC, a2.rowid DESC LIMIT 1)) AND EXISTS (SELECT 1 FROM media_evidence e WHERE e.media_sha256 = ?) AND EXISTS (SELECT 1 FROM review_evidence re WHERE re.content_id = ? AND re.content_sha256 = ? AND re.caption_sha256 = ?) AND EXISTS (SELECT 1 FROM content_targets t WHERE t.content_id = ? AND t.platform = 'instagram' AND t.account_id = ? AND t.status = 'publishing') AND EXISTS (SELECT 1 FROM publisher_circuit_breaker b WHERE b.id = 1 AND b.is_open = 0)"
         : "UPDATE publication_attempts SET provider_phase = ?, provider_container_id = COALESCE(?, provider_container_id) WHERE id = ? AND platform = 'instagram' AND state = 'reserved' AND provider_phase = ? AND (? IS NULL OR provider_container_id IS NULL OR provider_container_id = ?)";
       const progressUpdateParams = phase === "publishing"
         ? [phase, containerId, attemptId, expectedPhase, containerId, containerId,

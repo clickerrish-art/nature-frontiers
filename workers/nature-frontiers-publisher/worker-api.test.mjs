@@ -14,6 +14,9 @@ database.exec(readFileSync(new URL("./migrations/0004_review_evidence.sql", impo
 database.exec(readFileSync(new URL("./migrations/0005_exact_caption_publication_binding.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0006_provider_audit_and_circuit_breaker.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0007_instagram_provider_progress.sql", import.meta.url), "utf8"));
+database.exec(readFileSync(new URL("./migrations/0008_seed_meta_circuit_breaker_fail_closed.sql", import.meta.url), "utf8"));
+assert.equal(database.prepare("SELECT is_open FROM publisher_circuit_breaker WHERE id = 1").get().is_open, 1,
+  "new publisher databases must start with the Meta circuit breaker open");
 
 function d1Adapter(db) {
   function statement(sql, params = []) {
@@ -267,6 +270,12 @@ env.PUBLISH_ENABLED = "true";
 env.PUBLISH_DRY_RUN = "false";
 env.PUBLISH_EMERGENCY_STOP = "false";
 
+const initialCircuitStatus = await call("/api/meta/circuit-breaker", "GET", undefined, "publisher");
+assert.equal((await initialCircuitStatus.json()).open, true);
+assert.equal((await call("/api/meta/circuit-breaker/reset", "POST", {
+  reason: "offline regression fixture owner-reviewed reset", manual_review_confirmed: true
+}, "owner")).status, 200);
+
 const wrongAccount = await call("/api/publication-reservations", "POST", {
   content_id: "crocodile-reel-001", platform: "facebook", account_id: "1000000000000000",
   idempotency_key: "reservation-wrong-account", media_sha256: mediaHash, caption_sha256: captionHash
@@ -277,6 +286,20 @@ const reservationBody = {
   content_id: "crocodile-reel-001", platform: "facebook", account_id: "1431329126735709",
   idempotency_key: "reservation-crocodile-001", media_sha256: mediaHash, caption_sha256: captionHash
 };
+database.prepare("DELETE FROM publisher_circuit_breaker WHERE id = 1").run();
+const missingCircuitStatus = await call("/api/meta/circuit-breaker", "GET", undefined, "publisher");
+const missingCircuitStatusJson = await missingCircuitStatus.json();
+assert.equal(missingCircuitStatusJson.open, true, "missing circuit state must be reported as open");
+assert.equal(missingCircuitStatusJson.reason, "circuit_breaker_state_missing");
+const missingCircuitReservation = await call("/api/publication-reservations", "POST", reservationBody, "publisher");
+assert.equal(missingCircuitReservation.status, 423, "missing circuit state must block reservations");
+assert.equal((await call("/api/meta/circuit-breaker/open", "POST", {
+  reason: "recreate missing circuit state for offline regression"
+}, "publisher")).status, 200);
+assert.equal((await call("/api/meta/circuit-breaker/reset", "POST", {
+  reason: "offline owner reviewed missing circuit state", manual_review_confirmed: true
+}, "owner")).status, 200);
+
 const [reservation, competingReservation] = await Promise.all([
   call("/api/publication-reservations", "POST", reservationBody, "publisher"),
   call("/api/publication-reservations", "POST", { ...reservationBody, idempotency_key: "reservation-crocodile-race-002" }, "publisher")
@@ -432,8 +455,17 @@ assert.equal(database.prepare("SELECT provider_phase FROM publication_attempts W
   .get(igReservationJson.reservation_id).provider_phase, "container_created",
   "a blocked final publish transition must preserve the container_created checkpoint");
 database.prepare("UPDATE media_rights SET expires_at = NULL WHERE media_sha256 = ?").run(igMediaHash);
-database.prepare("INSERT INTO publisher_circuit_breaker (id,is_open,updated_at) VALUES (1,1,?) ON CONFLICT(id) DO UPDATE SET is_open=1,updated_at=excluded.updated_at")
-  .run(new Date().toISOString());
+database.prepare("DELETE FROM publisher_circuit_breaker WHERE id = 1").run();
+const missingCircuitPublish = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_created", phase: "publishing"
+}, "publisher");
+assert.equal(missingCircuitPublish.status, 423, "missing circuit state must block the final publish transition");
+assert.equal(database.prepare("SELECT provider_phase FROM publication_attempts WHERE id = ?")
+  .get(igReservationJson.reservation_id).provider_phase, "container_created",
+  "a missing circuit state must preserve the provider checkpoint");
+assert.equal((await call("/api/meta/circuit-breaker/open", "POST", {
+  reason: "recreate circuit state for final publish test"
+}, "publisher")).status, 200);
 const circuitBlockedPublish = await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "container_created", phase: "publishing"
 }, "publisher");
@@ -441,8 +473,9 @@ assert.equal(circuitBlockedPublish.status, 423, "an open Meta circuit breaker mu
 assert.equal(database.prepare("SELECT provider_phase FROM publication_attempts WHERE id = ?")
   .get(igReservationJson.reservation_id).provider_phase, "container_created",
   "a circuit-blocked publish transition must preserve the provider checkpoint");
-database.prepare("UPDATE publisher_circuit_breaker SET is_open=0,updated_at=? WHERE id=1")
-  .run(new Date().toISOString());
+assert.equal((await call("/api/meta/circuit-breaker/reset", "POST", {
+  reason: "offline owner reviewed circuit reset", manual_review_confirmed: true
+}, "owner")).status, 200);
 assert.equal((await call("/api/publication-attempts/" + igReservationJson.reservation_id + "/progress", "POST", {
   expected_phase: "container_creating", phase: "container_created", provider_container_id: "different-container"
 }, "publisher")).status, 409);

@@ -10,7 +10,8 @@ const migrationFiles = [
   "0004_review_evidence.sql",
   "0005_exact_caption_publication_binding.sql",
   "0006_provider_audit_and_circuit_breaker.sql",
-  "0007_instagram_provider_progress.sql"
+  "0007_instagram_provider_progress.sql",
+  "0008_seed_meta_circuit_breaker_fail_closed.sql"
 ];
 const readMigration = (name) => readFileSync(new URL(name, migrationDir), "utf8");
 const db = new DatabaseSync(":memory:");
@@ -46,6 +47,9 @@ db.exec(readMigration(migrationFiles[5]));
 db.prepare(`INSERT INTO publication_attempts (id,content_id,platform,idempotency_key,state,caption_sha256,media_sha256,account_id)
   VALUES (?,?,?,?,?,?,?,?)`).run("legacy-attempt-001","legacy-content-001","instagram","legacy-attempt-key","reserved","b".repeat(64),"a".repeat(64),"17841413164146618");
 db.exec(readMigration(migrationFiles[6]));
+db.exec(readMigration(migrationFiles[7]));
+assert.equal(db.prepare("SELECT is_open FROM publisher_circuit_breaker WHERE id = 1").get().is_open, 1,
+  "the Meta circuit breaker must be seeded open on new and missing-state databases");
 
 const requiredTables = [
   "content_items", "approvals", "audit_events", "content_targets",
