@@ -49,6 +49,9 @@ db.prepare(`INSERT INTO publication_attempts (id,content_id,platform,idempotency
   VALUES (?,?,?,?,?,?,?,?)`).run("legacy-attempt-001","legacy-content-001","instagram","legacy-attempt-key","reserved","b".repeat(64),"a".repeat(64),"17841413164146618");
 db.exec(readMigration(migrationFiles[6]));
 db.exec(readMigration(migrationFiles[7]));
+// Apply the Facebook Reels checkpoint migration in the same ordered upgrade
+// fixture used to assert the complete publisher API schema.
+db.exec(readMigration(migrationFiles[8]));
 assert.equal(db.prepare("SELECT is_open FROM publisher_circuit_breaker WHERE id = 1").get().is_open, 1,
   "the Meta circuit breaker must be seeded open on new and missing-state databases");
 
