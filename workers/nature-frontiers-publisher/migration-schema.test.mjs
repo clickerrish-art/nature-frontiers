@@ -11,7 +11,8 @@ const migrationFiles = [
   "0005_exact_caption_publication_binding.sql",
   "0006_provider_audit_and_circuit_breaker.sql",
   "0007_instagram_provider_progress.sql",
-  "0008_seed_meta_circuit_breaker_fail_closed.sql"
+  "0008_seed_meta_circuit_breaker_fail_closed.sql",
+  "0009_facebook_reel_checkpoints.sql"
 ];
 const readMigration = (name) => readFileSync(new URL(name, migrationDir), "utf8");
 const db = new DatabaseSync(":memory:");
@@ -54,7 +55,7 @@ assert.equal(db.prepare("SELECT is_open FROM publisher_circuit_breaker WHERE id 
 const requiredTables = [
   "content_items", "approvals", "audit_events", "content_targets",
   "media_rights", "publication_attempts", "meta_webhook_events", "publisher_provider_audit", "publisher_circuit_breaker",
-  "media_evidence", "review_evidence"
+  "media_evidence", "review_evidence", "facebook_reel_progress"
 ];
 const actualTables = db.prepare(
   "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -83,6 +84,7 @@ const expectedIndexes = {
   content_items: ["idx_content_schedule"],
   publication_attempts: ["idx_attempt_content", "idx_attempt_exact_payload"],
   publisher_provider_audit: ["idx_publisher_provider_audit_reservation"],
+  facebook_reel_progress: ["idx_facebook_reel_progress_content"],
   meta_webhook_events: ["idx_meta_webhook_events_received_at"]
 };
 for (const [table, expected] of Object.entries(expectedIndexes)) {
@@ -96,6 +98,9 @@ assert.ok(foreignKeys("content_targets").some((fk) => fk.table === "content_item
 assert.ok(foreignKeys("publication_attempts").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
 assert.ok(foreignKeys("publisher_provider_audit").some((fk) => fk.table === "publication_attempts" && fk.from === "reservation_id"));
 assert.ok(foreignKeys("publisher_provider_audit").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
+assert.ok(foreignKeys("facebook_reel_progress").some((fk) => fk.table === "publication_attempts" && fk.from === "reservation_id"));
+assert.ok(foreignKeys("facebook_reel_progress").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
+rejectsSql(`INSERT INTO facebook_reel_progress (reservation_id,content_id,page_id,video_id,media_sha256,phase,created_at,updated_at) VALUES ('bad-reel-phase','legacy-content-001','page','video','${"a".repeat(64)}','finished','2026-01-01','2026-01-01')`);
 assert.ok(columns("publisher_circuit_breaker").includes("is_open"));
 assert.ok(foreignKeys("media_evidence").some((fk) => fk.table === "media_rights" && fk.from === "media_sha256"));
 assert.ok(foreignKeys("review_evidence").some((fk) => fk.table === "content_items" && fk.from === "content_id"));
@@ -128,4 +133,4 @@ assert.ok(failed.prepare("PRAGMA table_info(approvals)").all().some((row) => row
 failed.close();
 
 db.close();
-console.log("PASS: publisher API migration order, legacy-row preservation, exact-hash upgrade boundary, tables, columns, indexes, foreign keys, CHECK constraints and atomic failed-upgrade rollback");
+console.log("PASS: publisher API migration order, legacy-row preservation, exact-hash upgrade boundary, tables, columns, indexes, foreign keys, CHECK constraints, Facebook Reel durable checkpoint schema and atomic failed-upgrade rollback");
