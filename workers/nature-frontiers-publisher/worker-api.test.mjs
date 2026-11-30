@@ -15,6 +15,7 @@ database.exec(readFileSync(new URL("./migrations/0005_exact_caption_publication_
 database.exec(readFileSync(new URL("./migrations/0006_provider_audit_and_circuit_breaker.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0007_instagram_provider_progress.sql", import.meta.url), "utf8"));
 database.exec(readFileSync(new URL("./migrations/0008_seed_meta_circuit_breaker_fail_closed.sql", import.meta.url), "utf8"));
+database.exec(readFileSync(new URL("./migrations/0009_facebook_reel_checkpoints.sql", import.meta.url), "utf8"));
 assert.equal(database.prepare("SELECT is_open FROM publisher_circuit_breaker WHERE id = 1").get().is_open, 1,
   "new publisher databases must start with the Meta circuit breaker open");
 
@@ -355,6 +356,41 @@ const fbPublishingReplay = await call("/api/publication-attempts/" + reservation
 }, "publisher");
 assert.equal(fbPublishingReplay.status, 409, "a repeated Facebook publish phase must not authorize another finish request");
 assert.equal((await fbPublishingReplay.json()).error, "owner_reconciliation_required");
+
+const reelProgressPath = "/api/facebook-reel-progress/" + reservationJson.reservation_id;
+const reelCheckpointPayload = {
+  page_id: "1431329126735709", video_id: facebookContainerId, media_sha256: mediaHash
+};
+const reelUploadPending = await call(reelProgressPath, "POST", {
+  ...reelCheckpointPayload, expected_phase: "session_created", phase: "upload_pending"
+}, "publisher");
+assert.equal(reelUploadPending.status, 200, "the exact video ID and media hash must be persisted before uploading");
+const reelUploaded = await call(reelProgressPath, "POST", {
+  ...reelCheckpointPayload, expected_phase: "upload_pending", phase: "uploaded"
+}, "publisher");
+assert.equal(reelUploaded.status, 200);
+const reelUploadReplay = await call(reelProgressPath, "POST", {
+  ...reelCheckpointPayload, expected_phase: "upload_pending", phase: "uploaded"
+}, "publisher");
+assert.equal(reelUploadReplay.status, 409, "an upload completion checkpoint cannot be replayed from an old phase");
+const reelFinishPending = await call(reelProgressPath, "POST", {
+  ...reelCheckpointPayload, expected_phase: "uploaded", phase: "finish_pending"
+}, "publisher");
+assert.equal(reelFinishPending.status, 200, "finish must be checkpointed before the provider finish request");
+const reelPublishedUnverified = await call(reelProgressPath, "POST", {
+  ...reelCheckpointPayload, expected_phase: "finish_pending", phase: "published_unverified"
+}, "publisher");
+assert.equal(reelPublishedUnverified.status, 200);
+const reelVerified = await call(reelProgressPath, "POST", {
+  ...reelCheckpointPayload, expected_phase: "published_unverified", phase: "verified"
+}, "publisher");
+assert.equal(reelVerified.status, 200);
+const reelVerifiedState = database.prepare("SELECT phase,video_id,media_sha256 FROM facebook_reel_progress WHERE reservation_id = ?").get(reservationJson.reservation_id);
+assert.deepEqual(reelVerifiedState, { phase: "verified", video_id: facebookContainerId, media_sha256: mediaHash });
+const reelWrongHash = await call(reelProgressPath, "POST", {
+  ...reelCheckpointPayload, media_sha256: "f".repeat(64), expected_phase: "verified", phase: "ambiguous"
+}, "publisher");
+assert.equal(reelWrongHash.status, 409, "a checkpoint cannot be rebound to another media hash");
 
 const ambiguous = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/reconcile", "POST", {
   outcome: "ambiguous", error_code: "REMOTE_TIMEOUT"
