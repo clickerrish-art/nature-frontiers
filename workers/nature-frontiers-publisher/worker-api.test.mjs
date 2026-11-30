@@ -325,6 +325,36 @@ const duplicateAttempt = await call("/api/publication-reservations", "POST", {
 }, "publisher");
 assert.equal(duplicateAttempt.status, 409);
 
+const fbContainerCreating = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "reserved", phase: "container_creating"
+}, "publisher");
+assert.equal(fbContainerCreating.status, 200, "Facebook Reels must persist the start phase before the provider call");
+const fbContainerCreatingReplay = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "reserved", phase: "container_creating"
+}, "publisher");
+assert.equal(fbContainerCreatingReplay.status, 409, "a repeated in-flight Facebook container start must require owner reconciliation");
+assert.equal((await fbContainerCreatingReplay.json()).error, "owner_reconciliation_required");
+const facebookContainerId = "v27.0:123456789";
+const fbContainerCreated = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_creating", phase: "container_created", provider_container_id: facebookContainerId
+}, "publisher");
+assert.equal(fbContainerCreated.status, 200, "Facebook Reels must persist the returned video ID before upload or finish");
+const fbContainerCreatedReplay = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_creating", phase: "container_created", provider_container_id: facebookContainerId
+}, "publisher");
+assert.equal(fbContainerCreatedReplay.status, 200);
+assert.equal((await fbContainerCreatedReplay.json()).idempotent_replay, true,
+  "the same persisted Facebook video ID may be safely resumed");
+const fbPublishing = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_created", phase: "publishing"
+}, "publisher");
+assert.equal(fbPublishing.status, 200, "Facebook Reels final transition must revalidate approval, rights, target and circuit");
+const fbPublishingReplay = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "container_created", phase: "publishing"
+}, "publisher");
+assert.equal(fbPublishingReplay.status, 409, "a repeated Facebook publish phase must not authorize another finish request");
+assert.equal((await fbPublishingReplay.json()).error, "owner_reconciliation_required");
+
 const ambiguous = await call("/api/publication-attempts/" + reservationJson.reservation_id + "/reconcile", "POST", {
   outcome: "ambiguous", error_code: "REMOTE_TIMEOUT"
 }, "publisher");
@@ -356,6 +386,51 @@ const conflictingConfirmation = await call("/api/publication-attempts/" + reserv
   outcome: "confirmed", platform_post_id: "different-remote-id"
 }, "owner");
 assert.equal(conflictingConfirmation.status, 409);
+
+const feedMediaHash = "e".repeat(64);
+const feedCaption = longCaption;
+const feedCaptionHash = longCaptionHash;
+assert.equal((await call("/api/content/long-caption-001/rights", "PUT", {
+  media_sha256: feedMediaHash, rights_status: "licensed", rights_holder: "Creator",
+  source_url: "https://www.pexels.com/photo/example/", license_reference: "Pexels License"
+}, "reviewer")).status, 200);
+assert.equal((await call("/api/content/long-caption-001/media-evidence", "PUT", {
+  media_sha256: feedMediaHash, media_origin: "licensed_stock", stock_footage_used: true,
+  synthetic_visuals: false, ai_generated_video: false, source_creator: "Creator",
+  license_name: "Pexels License", license_evidence_url: "https://www.pexels.com/license/",
+  provenance_review_passed: true, on_screen_disclosure_text: "Licensed stock image — illustrative.",
+  on_screen_disclosure_media_sha256: feedMediaHash, caption_attribution: "Image: Creator via Pexels."
+}, "reviewer")).status, 200);
+const feedReviewBody = {
+  content_sha256: feedMediaHash, caption_sha256: feedCaptionHash,
+  human_review_confirmed: true, content_accuracy_confirmed: true, wildlife_welfare_confirmed: true,
+  non_graphic_review_passed: true, media_integrity_review_passed: true, media_technical_review_passed: true,
+  watermark_scan_passed: true, media_accessibility_confirmed: true,
+  script_originality_confirmed: true, voiceover_originality_confirmed: true
+};
+assert.equal((await call("/api/content/long-caption-001/review-evidence", "PUT", feedReviewBody, "reviewer")).status, 200);
+assert.equal((await call("/api/content/long-caption-001/submit-review", "POST", {})).status, 200);
+assert.equal((await call("/api/content/long-caption-001/approval", "POST", {
+  decision: "approved", content_sha256: feedMediaHash, caption_sha256: feedCaptionHash
+}, "reviewer")).status, 200);
+const feedReservation = await call("/api/publication-reservations", "POST", {
+  content_id: "long-caption-001", platform: "facebook", account_id: "1431329126735709",
+  idempotency_key: "facebook-feed-post-progress-001", media_sha256: feedMediaHash
+}, "publisher");
+assert.equal(feedReservation.status, 201);
+const feedReservationJson = await feedReservation.json();
+const feedPublishing = await call("/api/publication-attempts/" + feedReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "reserved", phase: "publishing"
+}, "publisher");
+assert.equal(feedPublishing.status, 200, "Facebook feed photos must pass the final gate directly from reserved");
+const feedPublishingReplay = await call("/api/publication-attempts/" + feedReservationJson.reservation_id + "/progress", "POST", {
+  expected_phase: "reserved", phase: "publishing"
+}, "publisher");
+assert.equal(feedPublishingReplay.status, 409, "a Facebook feed-photo publish request must never be replayed automatically");
+assert.equal((await feedPublishingReplay.json()).error, "owner_reconciliation_required");
+assert.equal((await call("/api/publication-attempts/" + feedReservationJson.reservation_id + "/reconcile", "POST", {
+  outcome: "failed", error_code: "OFFLINE_TEST_NO_PROVIDER_CALL"
+}, "publisher")).status, 200);
 
 // Exercise the same integrated lifecycle for the Instagram destination.
 const igMediaHash = "c".repeat(64);
