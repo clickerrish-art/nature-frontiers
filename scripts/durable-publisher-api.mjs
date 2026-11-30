@@ -158,6 +158,18 @@ export function createDurablePublisherApi({
           ...(errorCode === undefined ? {} : { error_code: errorCode })
         }
       });
+    },
+    reconcilePublicationAsOwner({ attemptId, outcome, platformPostId, errorCode }) {
+      if (!roles.owner) throw new Error("A separately configured owner identity is required for reconciliation.");
+      if (typeof attemptId !== "string" || !attemptId.trim()) throw new Error("A publication attempt ID is required.");
+      return request("owner", "/api/publication-attempts/" + encodeURIComponent(attemptId) + "/reconcile", {
+        method: "POST",
+        body: {
+          outcome,
+          ...(platformPostId === undefined ? {} : { platform_post_id: platformPostId }),
+          ...(errorCode === undefined ? {} : { error_code: errorCode })
+        }
+      });
     }
   });
 }
