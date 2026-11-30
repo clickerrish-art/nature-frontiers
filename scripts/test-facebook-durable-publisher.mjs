@@ -33,6 +33,11 @@ function fixture({ fetchImpl, replay = false, auditFails = false, contentOverrid
   };
   const defaultFetch = async (url, options = {}) => {
     calls.push((options.method || "GET") + ":" + String(url));
+    if (options.method === "GET" && String(url).includes("graph.facebook.com")) {
+      assert.match(String(url), /fields=id%2Ccreated_time%2Cpermalink_url/);
+      assert.equal(options.headers.authorization, "Bearer test-token");
+      return new Response(JSON.stringify({ id: "meta-post-123", permalink_url: "https://www.facebook.com/123" }), { status: 200 });
+    }
     if (options.method === "GET") {
       return new Response(mediaBytes, { status: 200, headers: {
         "content-type": "image/jpeg", "content-length": String(mediaBytes.byteLength)
@@ -63,6 +68,8 @@ const input = {
   assert.equal(result.platform_post_id, "meta-post-123");
   assert.ok(f.calls.includes("reconcile:confirmed"));
   assert.ok(f.calls.some(call => call.includes("/photos")));
+  assert.ok(f.calls.some(call => call.includes("graph.facebook.com/v27.0/meta-post-123")),
+    "a successful photo response must be read back from the remote Page post before confirmation");
 }
 {
   const f = fixture({ replay: true });
@@ -127,4 +134,18 @@ const input = {
   await assert.rejects(() => executeFacebookPublication({ ...input, ...f }), /exact caption/);
   assert.equal(f.calls.includes("reserve"), false);
 }
-console.log("PASS: Facebook photo dispatch, exact media SHA-256 binding, replay suppression, timeout ambiguity, provider rejection, rate-limit circuit opening, audit fail-closed, MIME rejection, unsupported Reel hold and exact-caption binding");
+{
+  const f = fixture({ fetchImpl: async (url, options = {}) => {
+    if (options.method !== "POST" && String(url).includes("graph.facebook.com")) {
+      return new Response(JSON.stringify({ id: "different-post-id" }), { status: 200 });
+    }
+    if (options.method !== "POST") return new Response(mediaBytes, { status: 200, headers: { "content-type": "image/jpeg" } });
+    return new Response(JSON.stringify({ id: "meta-photo-123", post_id: "meta-post-123" }), { status: 200 });
+  } });
+  await assert.rejects(() => executeFacebookPublication({ ...input, ...f }), /remote read-back could not verify/);
+  assert.ok(f.calls.includes("reconcile:ambiguous"));
+  assert.equal(f.calls.includes("reconcile:confirmed"), false);
+  assert.equal(f.calls.filter(call => call.includes("/photos")).length, 1,
+    "a failed remote read-back must never trigger a second provider create request");
+}
+console.log("PASS: Facebook photo dispatch, remote read-back, read-back ambiguity hold, exact media SHA-256 binding, replay suppression, timeout ambiguity, provider rejection, rate-limit circuit opening, audit fail-closed, MIME rejection, unsupported Reel hold and exact-caption binding");
